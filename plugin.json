@@ -1,0 +1,24 @@
+{
+    "name": "Diorama",
+    "description": "A Bryce-style 3D scene toy for Kanboard: scene scripts in a sandbox, dice, populate and a tilt-shift look, exported to tasks.",
+    "version": "0.1.0",
+    "author": "Carmelo Santana",
+    "homepage": "https://github.com/carmelosantana/kanboard-diorama",
+    "license": "MIT",
+    "kanboard_version": ">=1.2.47",
+    "php_version": ">=8.4",
+    "requires": [
+        {
+            "plugin": "Harbor",
+            "min_version": "2.0.0",
+            "reason": "tokens, components and the app shell for the Studio page"
+        }
+    ],
+    "recommends": [
+        {
+            "plugin": "AiConnector",
+            "min_version": "1.3.0",
+            "reason": "the scene chat; Diorama works fully without it"
+        }
+    ]
+}
