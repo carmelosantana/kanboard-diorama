@@ -1,3 +1,4 @@
+import {createAutosave, createCodeHistory} from './lib/autosave.js';
 import {acceptMessage, startFrame} from './lib/bridge.js';
 import {createHistory, DICE_GROUPS, roll} from './lib/dice.js';
 import {populate, POPULATE_KINDS} from './lib/populate.js';
@@ -5,7 +6,13 @@ import {populate, POPULATE_KINDS} from './lib/populate.js';
 const strings = {
     back: 'Back',
     lockGroup: 'Lock %s',
-    lockSaveFailed: 'Could not save dice locks.',
+    undoCode: 'Undo code change',
+    saveFailed: 'Could not save changes.',
+    saveConflict: 'Changed elsewhere: reload or keep mine',
+    reload: 'Reload',
+    keepMine: 'Keep mine',
+    previewError: 'Preview error',
+    errorLine: 'Line %s: ',
     rocks: '+ Rocks',
     palms: '+ Palms',
     orbs: '+ Orbs',
@@ -26,16 +33,62 @@ export function startStudio() {
     const nonce = new URL(frame.src).hash.slice(1);
     const code = document.getElementById('code');
     const runButton = document.getElementById('run');
+    const live = document.getElementById('autorun');
+    const gutter = document.getElementById('gutter');
+    const overlay = document.getElementById('overlay');
     const log = document.getElementById('log');
     const scene = JSON.parse(shell.dataset.scene);
     const history = createHistory();
     let params = scene?.params ?? {};
     let locks = Array.isArray(scene?.locks) ? scene.locks : [];
-    let savedLocks = locks;
-    let savingLocks = false;
     let defs = [];
     let ready = false;
     let running = false;
+    let queuedRun = false;
+    let runTimer;
+    let submittedCode;
+    let errorLine;
+    let leaveEditor = false;
+
+    const saveStatus = document.createElement('output');
+    saveStatus.setAttribute('role', 'status');
+    const reload = button(strings.reload);
+    const keepMine = button(strings.keepMine);
+    const showSaveStatus = (message = '', conflict = false, version) => {
+        saveStatus.textContent = message;
+        reload.hidden = !conflict;
+        keepMine.hidden = !conflict || !Number.isSafeInteger(version);
+    };
+    showSaveStatus();
+    runButton.after(saveStatus, reload, keepMine);
+    reload.addEventListener('click', () => window.location.reload());
+    const autosave = shell.dataset.saveUrl ? createAutosave({
+        updatedAt: Number(scene.updated_at),
+        post: payload => fetch(shell.dataset.saveUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': shell.dataset.csrf},
+            body: JSON.stringify(payload),
+        }),
+        onConflict: version => showSaveStatus(strings.saveConflict, true, version),
+        onError: () => showSaveStatus(strings.saveFailed),
+        onSaved: showSaveStatus,
+    }) : null;
+    keepMine.addEventListener('click', () => {
+        showSaveStatus();
+        void autosave?.keepMine();
+    });
+
+    const codeHistory = createCodeHistory(() => code.value, value => {
+        code.value = value;
+        codeChanged();
+        run();
+    });
+    const undo = button(strings.undoCode);
+    const chatUndo = document.getElementById('undo');
+    runButton.before(undo);
+    undo.addEventListener('click', codeHistory.undo);
+    chatUndo?.addEventListener('click', codeHistory.undo);
 
     const rolls = [...shell.querySelectorAll('[data-roll]')];
     const diceGrid = shell.querySelector('.dice-grid');
@@ -43,9 +96,6 @@ export function startStudio() {
     back.id = 'dice-back';
     diceGrid.after(back);
 
-    const lockStatus = document.createElement('output');
-    lockStatus.setAttribute('role', 'status');
-    back.after(lockStatus);
     const lockButtons = new Map();
     for (const control of rolls) {
         const group = control.dataset.roll;
@@ -56,9 +106,8 @@ export function startStudio() {
         lockButtons.set(group, lock);
         lock.addEventListener('click', () => {
             locks = locks.includes(group) ? locks.filter(name => name !== group) : [...locks, group];
-            lockStatus.textContent = '';
             refreshControls();
-            void saveLocks();
+            autosave?.edit({locks});
         });
     }
 
@@ -66,8 +115,7 @@ export function startStudio() {
     const populateButtons = POPULATE_KINDS.map(kind => {
         const control = button(strings[kind]);
         control.addEventListener('click', () => {
-            code.value = populate(code.value, kind);
-            run();
+            codeHistory.setCode(populate(code.value, kind));
         });
         palette.append(control);
         return control;
@@ -75,6 +123,8 @@ export function startStudio() {
 
     function refreshControls() {
         runButton.disabled = !ready || running;
+        undo.disabled = !codeHistory.canUndo;
+        if (chatUndo) chatUndo.disabled = undo.disabled;
         back.disabled = !ready || running || !history.canBack;
         for (const control of rolls) {
             const group = control.dataset.roll;
@@ -90,35 +140,73 @@ export function startStudio() {
         for (const control of populateButtons) control.disabled = !ready || running;
     }
 
-    async function saveLocks() {
-        if (!shell.dataset.saveUrl || savingLocks) return;
-        savingLocks = true;
-        try {
-            while (savedLocks !== locks) {
-                const next = locks;
-                const response = await fetch(shell.dataset.saveUrl, {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: {'Content-Type': 'application/json', 'X-CSRF-Token': shell.dataset.csrf},
-                    body: JSON.stringify({locks: next}),
-                });
-                if (!response.ok) throw new Error();
-                savedLocks = next;
-            }
-        } catch {
-            locks = savedLocks;
-            lockStatus.textContent = strings.lockSaveFailed;
-            refreshControls();
-        } finally {
-            savingLocks = false;
+    function renderGutter() {
+        const count = code.value.split('\n').length;
+        const numbers = Array.from({length: count}, (_, index) => index + 1);
+        if (Number.isInteger(errorLine) && errorLine >= 1 && errorLine <= count) {
+            const mark = document.createElement('mark');
+            mark.textContent = String(errorLine);
+            mark.style.backgroundColor = 'var(--destructive)';
+            mark.style.color = 'var(--destructive-foreground)';
+            const before = numbers.slice(0, errorLine - 1).join('\n');
+            const after = numbers.slice(errorLine).join('\n');
+            gutter.replaceChildren(before ? before + '\n' : '', mark, after ? '\n' + after : '');
+        } else {
+            gutter.textContent = numbers.join('\n');
         }
+        gutter.scrollTop = code.scrollTop;
+    }
+
+    function codeChanged() {
+        errorLine = null;
+        renderGutter();
+        refreshControls();
+        autosave?.edit({code: code.value});
+    }
+
+    function scheduleRun() {
+        clearTimeout(runTimer);
+        queuedRun = false;
+        if (live.checked) runTimer = setTimeout(run, 300);
     }
 
     function run() {
+        clearTimeout(runTimer);
+        if (!ready) return;
+        if (running) {
+            queuedRun = true;
+            return;
+        }
+        queuedRun = false;
         running = true;
+        submittedCode = code.value;
         refreshControls();
-        frame.contentWindow.postMessage({type: 'run', nonce, code: code.value, params}, '*');
+        frame.contentWindow.postMessage({type: 'run', nonce, code: submittedCode, params}, '*');
     }
+
+    live.disabled = false;
+    live.addEventListener('change', scheduleRun);
+    code.addEventListener('scroll', () => { gutter.scrollTop = code.scrollTop; });
+    code.addEventListener('input', () => {
+        codeChanged();
+        scheduleRun();
+    });
+    code.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        const escaped = leaveEditor;
+        leaveEditor = event.key === 'Escape';
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            run();
+        } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey
+            && !event.altKey && !escaped) {
+            event.preventDefault();
+            code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end');
+            codeChanged();
+            scheduleRun();
+        }
+    });
+    code.addEventListener('blur', () => { leaveEditor = false; });
 
     runButton.addEventListener('click', run);
     for (const control of rolls) {
@@ -133,6 +221,7 @@ export function startStudio() {
         run();
     });
 
+    renderGutter();
     refreshControls();
     window.addEventListener('message', event => {
         if (event.origin !== 'null') return;
@@ -140,16 +229,27 @@ export function startStudio() {
         if (message?.type === 'ready' && !ready) {
             ready = true;
             run();
-        } else if (message?.type === 'ran') {
+            return;
+        }
+        if (!ready || (message?.type !== 'ran' && message?.type !== 'error')) return;
+
+        if (message.type === 'ran') {
             defs = Array.isArray(message.paramDefs) ? message.paramDefs : [];
             log.textContent = '';
-            running = false;
-            refreshControls();
-        } else if (message?.type === 'error' && ready && running) {
-            log.textContent = typeof message.message === 'string' ? message.message : '';
-            running = false;
-            refreshControls();
+            overlay.textContent = '';
+            errorLine = null;
+        } else {
+            const line = Number.isInteger(message.line) && message.line > 0 ? message.line : null;
+            const detail = typeof message.message === 'string' ? message.message : '';
+            errorLine = submittedCode === code.value ? line : null;
+            log.textContent = errorLine ? strings.errorLine.replace('%s', errorLine) + detail : detail;
+            overlay.textContent = strings.previewError;
         }
+        renderGutter();
+        running = false;
+        refreshControls();
+        if (queuedRun) run();
     });
     startFrame(frame, document.getElementById('diorama-status'));
+    return {setCode: codeHistory.setCode};
 }

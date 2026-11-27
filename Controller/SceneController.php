@@ -6,6 +6,7 @@ use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\Diorama\Model\SceneModel;
 
 class SceneController extends BaseController
 {
@@ -107,7 +108,8 @@ class SceneController extends BaseController
         $scene = $this->loadScene();
         $this->requireProjectRole((int) $scene['project_id'], write: true);
         $payload = json_decode($this->request->getBody());
-        if (! $payload instanceof \stdClass) {
+        if (! $payload instanceof \stdClass
+            || (property_exists($payload, 'updated_at') && ! is_int($payload->updated_at))) {
             $this->response->json(['error' => 'invalid_payload'], 400);
             return;
         }
@@ -140,11 +142,36 @@ class SceneController extends BaseController
         }
 
         $id = (int) $scene['id'];
-        if ($values !== [] && ! $this->dioramaSceneModel->update($id, $values)) {
-            $this->response->json(['error' => 'save_failed'], 500);
+        $currentVersion = (int) $scene['updated_at'];
+        $expected = $payload->updated_at ?? $currentVersion;
+        if ($expected !== $currentVersion) {
+            $this->response->json(['error' => 'scene_conflict', 'updated_at' => $currentVersion], 409);
             return;
         }
-        $this->response->json(['id' => $id]);
+
+        if ($values !== []) {
+            // Compare and update together so a second editor cannot win between the read and write.
+            // Advance the version even when two saves land in the same second.
+            $nextVersion = max(time(), $expected + 1);
+            $values['updated_at'] = $nextVersion;
+            $columns = $this->db->escapeIdentifierList(array_keys($values));
+            $assignments = implode(' = ?, ', $columns).' = ?';
+            $result = $this->db->execute(
+                'UPDATE '.SceneModel::TABLE.' SET '.$assignments.' WHERE id = ? AND is_removed = 0 AND updated_at = ?',
+                [...array_values($values), $id, $expected]
+            );
+            if ($result === false) {
+                $this->response->json(['error' => 'save_failed'], 500);
+                return;
+            }
+            if ($result->rowCount() === 0) {
+                $current = $this->loadScene();
+                $this->response->json(['error' => 'scene_conflict', 'updated_at' => (int) $current['updated_at']], 409);
+                return;
+            }
+            $currentVersion = $nextVersion;
+        }
+        $this->response->json(['id' => $id, 'updated_at' => $currentVersion]);
     }
 
     public function delete(): void

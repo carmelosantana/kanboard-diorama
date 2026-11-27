@@ -68,6 +68,31 @@ class SceneControllerTest extends Base
         $this->assertSame(json_decode(json_encode($payload), true), array_intersect_key($body, $payload));
     }
 
+    public function testSaveRejectsStaleUpdatedAtAndReturnsTheVersionForRetry(): void
+    {
+        $query = ['scene_id' => $this->scene];
+        $model = $this->container['dioramaSceneModel'];
+        $initial = (int) $model->getById($this->scene)['updated_at'];
+        [$status, $saved] = $this->callScene('save', 'manager', 'POST', $query,
+            body: json_encode(['code' => 'first editor', 'updated_at' => $initial]));
+        $this->assertSame(200, $status);
+        $this->assertGreaterThan($initial, $saved['updated_at']);
+
+        [$status, $conflict] = $this->callScene('save', 'member', 'POST', $query,
+            body: json_encode(['code' => 'second editor', 'locks' => ['sky'], 'updated_at' => $initial]));
+        $this->assertSame(409, $status);
+        $this->assertSame($saved['updated_at'], $conflict['updated_at']);
+        $row = $model->getById($this->scene);
+        $this->assertSame('first editor', $row['code']);
+        $this->assertSame('[]', $row['locks']);
+
+        [$status, $retry] = $this->callScene('save', 'member', 'POST', $query,
+            body: json_encode(['code' => 'second editor', 'updated_at' => $conflict['updated_at']]));
+        $this->assertSame(200, $status);
+        $this->assertGreaterThan($conflict['updated_at'], $retry['updated_at']);
+        $this->assertSame('second editor', $model->getById($this->scene)['code']);
+    }
+
     public function testSaveRejectsOversizeCodeAndThumbnailWithoutChangingTheScene(): void
     {
         $query = ['scene_id' => $this->scene];
@@ -91,6 +116,8 @@ class SceneControllerTest extends Base
     {
         foreach ([
             '{',
+            '{"updated_at":null}',
+            '{"updated_at":"yesterday"}',
             '[]',
             '{"code":["text"]}',
             '{"camera":"{}"}',
