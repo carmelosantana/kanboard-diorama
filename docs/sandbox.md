@@ -7,30 +7,35 @@ opaque origin. The parent fetches the two vendored Three.js build files and send
 their text in `load-runtime`. Both ends check the sender window and the per-frame
 channel nonce. The parent also checks that the sender origin is opaque.
 
-The frame rewrites the pinned Three.js entry's relative core import and
-re-export to a bare specifier, then maps both specifiers to frame-local blob
-URLs. It installs the nonce-bearing import map before the first dynamic import.
-`ready` follows the WebGL draw call for a rotating-box pose.
+The frame creates blob URLs in dependency order and rewrites each module's
+literal import and re-export specifiers to its dependencies' URLs. The frame
+creates the core blob first, rewrites `./three.core.js` in the Three.js entry,
+then imports the entry by URL. Any supplied add-ons follow the same dependency
+resolution. The blob URLs remain valid for the life of the frame.
+
+Firefox rejected a dynamic import map because the module boot script had
+already started loading. Specifier rewriting removes that dependency on import
+map timing. The frame posts `ready` after the WebGL draw call.
 
 ## Results
 
-The orchestrator ran Playwright against a standalone server serving `bridge.js`
-and `boot.js` with the same frame CSP and `X-Frame-Options` headers.
+The orchestrator ran the original loader in Playwright 1.62.1 against a
+standalone server with the frame's CSP and `X-Frame-Options` headers.
 
 | Browser | Render result | Evidence |
 | --- | --- | --- |
-| Chromium 151.0.7922.34 via Playwright (SwiftShader WebGL) | Rendered, opaque origin | The frame signaled `ready`, `self.origin === "null"`, and the canvas was 300 pixels wide. No console errors. |
-| Firefox via Playwright | Pending: orchestrator check, binaries not installed | |
-| WebKit via Playwright | Pending: orchestrator check, binaries not installed | |
+| Chromium 151.0.7922.34 via Playwright (SwiftShader WebGL) | Rendered in an opaque frame with the original loader | Screenshot showed the cube and `self.origin === "null"`. The local fallback check stopped at browser launch with `shutdown: Operation not permitted`. |
+| Firefox via Playwright | Refused the dynamic import map. Render check for the fallback is pending with the orchestrator. | With the fallback, the local run reached `WebGLRenderer` in the opaque frame. Firefox exhausted its local WebGL2 driver options. |
+| WebKit via Playwright | Render check pending | The orchestrator's host lacks `libavif.so.16`. |
 
 `../testing/run-plugin-tests.sh Diorama && node --test Test/js/bridge.test.cjs`
-exited 0. PHPUnit reported `OK (8 tests, 96 assertions)`. Running
-`node Test/js/bridge.test.cjs` directly reported four passing bridge cases.
+exited 0. PHPUnit reported `OK (8 tests, 96 assertions)`. Node passed the
+bridge and module-loader tests, including dependency ordering.
 
 ## Reproduce the browser check
 
-Use an isolated, local Kanboard instance with Diorama enabled, Playwright with
-its Firefox and WebKit binaries, and Google Chrome available. Set
+Use an isolated, local Kanboard instance with Diorama enabled and Playwright
+with its bundled Chromium, Firefox and WebKit binaries. Set
 `DIORAMA_STUDIO_URL` to the instance's
 `?controller=StudioController&action=show&plugin=Diorama` URL and
 `DIORAMA_STORAGE_STATE` to a local Playwright storage-state file for a signed-in
@@ -45,7 +50,7 @@ const {chromium, firefox, webkit} = require('playwright');
 
 (async () => {
     for (const [name, engine, options] of [
-        ['Chrome', chromium, {channel: 'chrome'}],
+        ['Chromium', chromium, {args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']}],
         ['Firefox', firefox, {}],
         ['WebKit', webkit, {}],
     ]) {
