@@ -3,7 +3,9 @@
 namespace Kanboard\Plugin\Diorama\Model;
 
 use Kanboard\Core\Base;
+use PDOStatement;
 use PicoDb\Table;
+use RuntimeException;
 
 class SceneModel extends Base
 {
@@ -58,10 +60,35 @@ class SceneModel extends Base
 
     public function update(int $id, array $values): bool
     {
-        $values = array_intersect_key($values, array_flip(self::EDITABLE_FIELDS));
-        $values['updated_at'] = time();
+        return $this->write($id, $values) !== false;
+    }
 
-        return $this->db->table(self::TABLE)->eq('id', $id)->eq('is_removed', 0)->update($values);
+    public function updateIfVersion(int $id, array $fields, string $expectedVersion): bool
+    {
+        $result = $this->write($id, $fields, $expectedVersion);
+        if ($result === false) {
+            throw new RuntimeException('Unable to save the Diorama scene.');
+        }
+
+        return $result->rowCount() === 1;
+    }
+
+    private function write(int $id, array $fields, ?string $expectedVersion = null): PDOStatement|false
+    {
+        $fields = array_intersect_key($fields, array_flip(self::EDITABLE_FIELDS));
+        $columns = $this->db->escapeIdentifierList(array_keys($fields));
+        $assignments = array_map(static fn (string $column): string => $column.' = ?', $columns);
+        // Advance the version even when writes land in the same second.
+        $assignments[] = 'updated_at = CASE WHEN updated_at < ? THEN ? ELSE updated_at + 1 END';
+        $sql = 'UPDATE '.self::TABLE.' SET '.implode(', ', $assignments).' WHERE id = ? AND is_removed = 0';
+        $now = time();
+        $parameters = [...array_values($fields), $now, $now, $id];
+        if ($expectedVersion !== null) {
+            $sql .= ' AND updated_at = ?';
+            $parameters[] = $expectedVersion;
+        }
+
+        return $this->db->execute($sql, $parameters);
     }
 
     public function remove(int $id): bool

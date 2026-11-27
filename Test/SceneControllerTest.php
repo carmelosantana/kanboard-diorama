@@ -112,6 +112,27 @@ class SceneControllerTest extends Base
         $this->assertSame($code, $model->getById($this->scene)['code']);
     }
 
+    public function testSaveWithoutUpdatedAtOverwritesTheLatestCodeAndInvalidatesEditorVersions(): void
+    {
+        $query = ['scene_id' => $this->scene];
+        $model = $this->container['dioramaSceneModel'];
+        $initial = (int) $model->getById($this->scene)['updated_at'];
+        [$status, $editorSave] = $this->callScene('save', 'manager', 'POST', $query,
+            body: json_encode(['code' => 'editor code', 'updated_at' => $initial]));
+        $this->assertSame(200, $status);
+
+        [$status, $versionlessSave] = $this->callScene('save', 'member', 'POST', $query,
+            body: json_encode(['code' => 'versionless code']));
+        $this->assertSame(200, $status);
+        $this->assertGreaterThan($editorSave['updated_at'], $versionlessSave['updated_at']);
+        $this->assertSame('versionless code', $model->getById($this->scene)['code']);
+
+        [$status, $conflict] = $this->callScene('save', 'manager', 'POST', $query,
+            body: json_encode(['code' => 'stale code', 'updated_at' => $editorSave['updated_at']]));
+        $this->assertSame(409, $status);
+        $this->assertSame($versionlessSave['updated_at'], $conflict['updated_at']);
+    }
+
     public function testSaveRejectsMalformedPayloads(): void
     {
         foreach ([

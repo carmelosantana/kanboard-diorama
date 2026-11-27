@@ -6,7 +6,6 @@ use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Security\Role;
-use Kanboard\Plugin\Diorama\Model\SceneModel;
 
 class SceneController extends BaseController
 {
@@ -143,33 +142,33 @@ class SceneController extends BaseController
 
         $id = (int) $scene['id'];
         $currentVersion = (int) $scene['updated_at'];
-        $expected = $payload->updated_at ?? $currentVersion;
-        if ($expected !== $currentVersion) {
+        // Missing updated_at means last-write-wins for the chat and restore paths.
+        $expected = $payload->updated_at ?? null;
+        if ($expected !== null && $expected !== $currentVersion) {
             $this->response->json(['error' => 'scene_conflict', 'updated_at' => $currentVersion], 409);
             return;
         }
 
         if ($values !== []) {
-            // Compare and update together so a second editor cannot win between the read and write.
-            // Advance the version even when two saves land in the same second.
-            $nextVersion = max(time(), $expected + 1);
-            $values['updated_at'] = $nextVersion;
-            $columns = $this->db->escapeIdentifierList(array_keys($values));
-            $assignments = implode(' = ?, ', $columns).' = ?';
-            $result = $this->db->execute(
-                'UPDATE '.SceneModel::TABLE.' SET '.$assignments.' WHERE id = ? AND is_removed = 0 AND updated_at = ?',
-                [...array_values($values), $id, $expected]
-            );
-            if ($result === false) {
-                $this->response->json(['error' => 'save_failed'], 500);
-                return;
-            }
-            if ($result->rowCount() === 0) {
+            // Read back the version before another writer can change it.
+            $savedVersion = $this->db->transaction(function () use ($id, $values, $expected): int|bool {
+                $saved = $expected === null
+                    ? $this->dioramaSceneModel->update($id, $values)
+                    : $this->dioramaSceneModel->updateIfVersion($id, $values, (string) $expected);
+
+                $version = $saved ? $this->dioramaSceneModel->getById($id)['updated_at'] ?? null : null;
+                return $version === null ? false : (int) $version;
+            });
+            if ($savedVersion === false) {
                 $current = $this->loadScene();
-                $this->response->json(['error' => 'scene_conflict', 'updated_at' => (int) $current['updated_at']], 409);
+                if ($expected === null) {
+                    $this->response->json(['error' => 'save_failed'], 500);
+                } else {
+                    $this->response->json(['error' => 'scene_conflict', 'updated_at' => (int) $current['updated_at']], 409);
+                }
                 return;
             }
-            $currentVersion = $nextVersion;
+            $currentVersion = $savedVersion;
         }
         $this->response->json(['id' => $id, 'updated_at' => $currentVersion]);
     }
