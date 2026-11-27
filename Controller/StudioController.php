@@ -3,22 +3,59 @@
 namespace Kanboard\Plugin\Diorama\Controller;
 
 use Kanboard\Controller\BaseController;
+use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Core\Controller\PageNotFoundException;
+use Kanboard\Plugin\AiConnector\Model\ProviderRegistry;
 
 class StudioController extends BaseController
 {
     public function show(): void
     {
+        if ($this->request->getMethod() !== 'GET') {
+            $this->response->withHeader('Allow', 'GET')->status(405);
+            return;
+        }
+
+        $scene = $this->request->getStringParam('scene_id', null) === null
+            ? null
+            : $this->getStudioScene($this->request->getIntegerParam('scene_id'));
         $nonce = bin2hex(random_bytes(16));
         $rules = $this->container['cspRules'];
         $rules['script-src'] = ($rules['script-src'] ?? $rules['default-src'] ?? "'self'")." 'nonce-$nonce'";
         $this->response
             ->withContentSecurityPolicy($rules)
             ->withHeader('Cache-Control', 'private, no-store')
-            ->html($this->template->render('diorama:studio/frame', [
+            ->html($this->template->render('diorama:studio/show', [
                 'nonce' => $nonce,
                 'frameUrl' => $this->helper->url->to('StudioController', 'frame', ['plugin' => 'Diorama'], bin2hex(random_bytes(16))),
                 'assets' => $this->helper->url->dir().'plugins/Diorama/Assets/',
+                'harborCss' => $this->helper->url->dir().'plugins/Harbor/Assets/css/tokens.css',
+                'language' => $this->userSession->getLanguage() ?: 'en',
+                'scene' => $scene,
+                'csrf' => $this->token->getReusableCSRFToken(),
+                'showChat' => class_exists(ProviderRegistry::class) && (new ProviderRegistry($this->container))->isReady(),
             ]));
+    }
+
+    private function getStudioScene(int $sceneId): array
+    {
+        $scene = $this->dioramaSceneModel->getById($sceneId);
+        if ($scene === null) {
+            throw new PageNotFoundException();
+        }
+
+        $projectId = (int) $scene['project_id'];
+        $userId = (int) $this->userSession->getId();
+        if (! $this->userModel->isActive($userId)
+            || ! $this->projectModel->exists($projectId)
+            || (! $this->userSession->isAdmin() && $this->projectUserRoleModel->getUserRole($projectId, $userId) === '')) {
+            throw new AccessForbiddenException();
+        }
+
+        foreach (['params', 'locks', 'camera', 'packs'] as $field) {
+            $scene[$field] = json_decode($scene[$field]);
+        }
+        return $scene;
     }
 
     public function frame(): void

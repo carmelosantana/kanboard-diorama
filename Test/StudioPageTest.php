@@ -1,0 +1,127 @@
+<?php
+
+use Composer\Autoload\ClassLoader;
+use Kanboard\Core\Controller\AccessForbiddenException;
+use Kanboard\Core\Controller\PageNotFoundException;
+use Kanboard\Core\Http\Request;
+use Kanboard\Core\Http\Response;
+use Kanboard\Plugin\AiConnector\Model\ProviderRegistry;
+use Kanboard\Plugin\Diorama\Controller\StudioController;
+use KanboardTests\units\Base;
+
+require_once __DIR__.'/AccessTest.php';
+
+class StudioPageTest extends Base
+{
+    use DioramaSceneRequests;
+
+    public function testShowRendersTheStudioShell(): void
+    {
+        $page = \Dom\HTMLDocument::createFromString($this->showStudio());
+        $shell = $page->querySelector('[data-slot="pane-shell"]');
+        $this->assertNotNull($shell);
+        $this->assertNotNull($shell->querySelector('[data-slot="app-bar"]'));
+        $this->assertNotNull($shell->querySelector('[data-pane="code"] #left-tabs'));
+        $frames = $page->getElementsByTagName('iframe');
+        $this->assertCount(1, $frames);
+        $frame = $shell->querySelector('[data-pane="viewport"] iframe');
+        $this->assertNotNull($frame);
+        $this->assertSame('allow-scripts', $frame->getAttribute('sandbox'));
+
+        $headings = [];
+        foreach ($shell->querySelectorAll('[data-pane="inspector"] h2') as $heading) {
+            $headings[] = trim($heading->textContent);
+        }
+        $this->assertSame(['Dice', 'Populate', 'Parameters', 'Render', 'Export'], $headings);
+        $this->assertNotNull($shell->querySelector('[data-slot="status-bar"] #st-gpu'));
+        $this->assertCount(2, $shell->querySelectorAll('[role="separator"][tabindex="0"]'));
+    }
+
+    public function testSceneJsonRoundTripsThroughAnEscapedAttributeWithAReusableCsrfToken(): void
+    {
+        $code = 'const caption = \'<tag title="quote"> &quot; café\';';
+        $this->assertTrue($this->container['dioramaSceneModel']->update($this->scene, [
+            'code' => $code,
+            'params' => '{"height":3}',
+        ]));
+        $html = $this->showStudio();
+        $page = \Dom\HTMLDocument::createFromString($html);
+        $shell = $page->querySelector('[data-scene][data-csrf]');
+        $this->assertNotNull($shell);
+        $this->assertMatchesRegularExpression('/data-scene="\{&quot;/', $html);
+        $scene = json_decode($shell->getAttribute('data-scene'), false, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame($this->scene, (int) $scene->id);
+        $this->assertSame($code, $scene->code);
+        $this->assertSame(3, $scene->params->height);
+        $this->assertSame($code, $page->getElementById('code')->textContent);
+        $this->assertTrue($this->container['token']->validateReusableCSRFToken($shell->getAttribute('data-csrf')));
+    }
+
+    public function testShowChecksAccessAgainstTheScenesProject(): void
+    {
+        $this->expectException(AccessForbiddenException::class);
+        $this->showStudio('outsider', ['project_id' => $this->otherProject]);
+    }
+
+    public function testShowRejectsAMissingScene(): void
+    {
+        $this->expectException(PageNotFoundException::class);
+        $this->showStudio(query: ['scene_id' => $this->scene + 1]);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     * @dataProvider connectorStates
+     */
+    public function testChatTabRequiresAReadyConnector(?bool $ready): void
+    {
+        if ($ready === null) {
+            foreach (spl_autoload_functions() as $autoload) {
+                if (is_array($autoload) && $autoload[0] instanceof ClassLoader) {
+                    $autoload[0]->setPsr4('Kanboard\\Plugin\\AiConnector\\', []);
+                    $autoload[0]->setPsr4('Kanboard\\Plugin\\', []);
+                }
+            }
+        } else {
+            $registry = new class {
+                public static bool $ready;
+
+                public function isReady(): bool
+                {
+                    return self::$ready;
+                }
+            };
+            $registry::$ready = $ready;
+            class_alias($registry::class, ProviderRegistry::class);
+        }
+        $this->assertSame($ready !== null, class_exists(ProviderRegistry::class));
+
+        $page = \Dom\HTMLDocument::createFromString($this->showStudio());
+        $this->assertSame($ready === true, $page->querySelector('#left-tabs [data-tab="chat"]') !== null);
+        $this->assertSame($ready === true, $page->getElementById('chat') !== null);
+    }
+
+    public static function connectorStates(): array
+    {
+        return ['absent' => [null], 'unready' => [false], 'ready' => [true]];
+    }
+
+    private function showStudio(string $user = 'viewer', array $query = []): string
+    {
+        $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
+        $this->container['request'] = new Request(
+            $this->container,
+            ['REQUEST_METHOD' => 'GET', 'PHP_SELF' => '/index.php'],
+            $query + ['plugin' => 'Diorama', 'scene_id' => $this->scene]
+        );
+        $response = $this->getMockBuilder(Response::class)
+            ->setConstructorArgs([$this->container])->onlyMethods(['send'])->getMock();
+        $this->container['response'] = $response;
+
+        (new StudioController($this->container))->show();
+
+        $this->assertSame(200, (new ReflectionProperty(Response::class, 'httpStatusCode'))->getValue($response));
+        return (new ReflectionProperty(Response::class, 'httpBody'))->getValue($response);
+    }
+}
