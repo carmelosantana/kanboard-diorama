@@ -1,9 +1,9 @@
 # Studio sandbox spike
 
-The Studio preview embeds the `StudioController::frame` URL with
-`sandbox="allow-scripts"`. Serving a frame document at that URL lets Kanboard
-send the restrictive CSP and `X-Frame-Options: SAMEORIGIN` as HTTP response
-headers. The parent fetches the two vendored Three.js build files and sends
+The Studio preview loads the frame from the `StudioController::frame` URL so
+Kanboard can send the restrictive CSP and `X-Frame-Options: SAMEORIGIN` as HTTP
+response headers. The `sandbox="allow-scripts"` attribute gives the frame an
+opaque origin. The parent fetches the two vendored Three.js build files and sends
 their text in `load-runtime`. Both ends check the sender window and the per-frame
 channel nonce. The parent also checks that the sender origin is opaque.
 
@@ -14,14 +14,14 @@ URLs. It installs the nonce-bearing import map before the first dynamic import.
 
 ## Results
 
-| Browser | Render result | Launch evidence |
-| --- | --- | --- |
-| Google Chrome 158 via Playwright | Unverified | Chrome exited on crashpad `setsockopt: Operation not permitted`. Disabling crashpad reached another sandbox-denied socket operation in `sandbox_host_linux.cc`. |
-| Firefox via Playwright | Unverified | The Playwright Firefox executable was absent. The available system Firefox exited with SIGSEGV when launched by Playwright. |
-| WebKit via Playwright | Unverified | The Playwright WebKit executable was absent. The system WebKitGTK MiniBrowser could not open a display. |
+The orchestrator ran Playwright against a standalone server serving `bridge.js`
+and `boot.js` with the same frame CSP and `X-Frame-Options` headers.
 
-Browser startup failed before any frame document loaded. The condition for
-replacing the import map with a combined ES module remains untested.
+| Browser | Render result | Evidence |
+| --- | --- | --- |
+| Chromium 151.0.7922.34 via Playwright (SwiftShader WebGL) | Rendered, opaque origin | The frame signaled `ready`, `self.origin === "null"`, and the canvas was 300 pixels wide. No console errors. |
+| Firefox via Playwright | Pending: orchestrator check, binaries not installed | |
+| WebKit via Playwright | Pending: orchestrator check, binaries not installed | |
 
 `../testing/run-plugin-tests.sh Diorama && node --test Test/js/bridge.test.cjs`
 exited 0. PHPUnit reported `OK (8 tests, 96 assertions)`. Running
