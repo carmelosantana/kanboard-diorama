@@ -57,6 +57,36 @@ class StudioPageTest extends Base
         $this->assertTrue($this->container['token']->validateReusableCSRFToken($shell->getAttribute('data-csrf')));
     }
 
+    public function testStudioStartsItsModuleWithTheResponseNonce(): void
+    {
+        $page = \Dom\HTMLDocument::createFromString($this->showStudio());
+        $script = $page->querySelector('script[type="module"][nonce]');
+        $this->assertNotNull($script);
+        $this->assertStringContainsString('"/plugins/Diorama/Assets/js/studio.js"', $script->textContent);
+        $this->assertStringContainsString('startStudio();', $script->textContent);
+        $headers = (new ReflectionProperty(Response::class, 'httpHeaders'))->getValue($this->container['response']);
+        $this->assertStringContainsString("'nonce-".$script->getAttribute('nonce')."'", $headers['Content-Security-Policy']);
+    }
+
+    public function testEditableSceneExposesItsSaveRouteAndTheTokenItAccepts(): void
+    {
+        $page = \Dom\HTMLDocument::createFromString($this->showStudio('member'));
+        $shell = $page->getElementById('shell');
+        $this->assertSame('/diorama/scene/'.$this->scene.'/save', $shell->getAttribute('data-save-url'));
+        [$status] = $this->callScene('save', 'member', 'POST', ['scene_id' => $this->scene],
+            body: '{"locks":["sky"]}', csrf: $shell->getAttribute('data-csrf'));
+        $this->assertSame(200, $status);
+        $this->assertSame('["sky"]', $this->container['dioramaSceneModel']->getById($this->scene)['locks']);
+    }
+
+    public function testReadOnlyAndUnsavedScenesHaveNoSaveUrl(): void
+    {
+        foreach ([['viewer', []], ['member', ['scene_id' => null]]] as [$user, $query]) {
+            $page = \Dom\HTMLDocument::createFromString($this->showStudio($user, $query));
+            $this->assertFalse($page->getElementById('shell')->hasAttribute('data-save-url'));
+        }
+    }
+
     public function testShowChecksAccessAgainstTheScenesProject(): void
     {
         $this->expectException(AccessForbiddenException::class);

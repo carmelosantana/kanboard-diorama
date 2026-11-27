@@ -10,6 +10,9 @@
 <body>
 <div id="shell" data-slot="pane-shell"
      data-scene="<?= htmlspecialchars(json_encode($scene, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), ENT_QUOTES, 'UTF-8') ?>"
+     <?php if ($saveUrl !== null): ?>
+         data-save-url="<?= $this->text->e($saveUrl) ?>"
+     <?php endif ?>
      data-csrf="<?= $this->text->e($csrf) ?>">
     <header data-slot="app-bar">
         <?php if ($scene !== null): ?>
@@ -109,9 +112,9 @@
     </footer>
 </div>
 <script type="module" nonce="<?= $nonce ?>">
-    import {startFrame} from <?= json_encode($assets.'js/lib/bridge.js', JSON_HEX_TAG | JSON_THROW_ON_ERROR) ?>;
+    import {startStudio} from <?= json_encode($assets.'js/studio.js', JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) ?>;
 
-    startFrame(document.getElementById('diorama-frame'), document.getElementById('diorama-status'));
+    startStudio();
 
     const shell = document.getElementById('shell');
     const phone = matchMedia('(max-width: 820px)');

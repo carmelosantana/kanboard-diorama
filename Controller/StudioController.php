@@ -5,6 +5,7 @@ namespace Kanboard\Plugin\Diorama\Controller;
 use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
+use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\AiConnector\Model\ProviderRegistry;
 
 class StudioController extends BaseController
@@ -19,6 +20,11 @@ class StudioController extends BaseController
         $scene = $this->request->getStringParam('scene_id', null) === null
             ? null
             : $this->getStudioScene($this->request->getIntegerParam('scene_id'));
+        $saveUrl = null;
+        if ($scene !== null && ($this->userSession->isAdmin()
+            || $this->helper->projectRole->getProjectUserRole((int) $scene['project_id']) !== Role::PROJECT_VIEWER)) {
+            $saveUrl = $this->helper->url->to('SceneController', 'save', ['plugin' => 'Diorama', 'scene_id' => $scene['id']]);
+        }
         $nonce = bin2hex(random_bytes(16));
         $rules = $this->container['cspRules'];
         $rules['script-src'] = ($rules['script-src'] ?? $rules['default-src'] ?? "'self'")." 'nonce-$nonce'";
@@ -32,6 +38,7 @@ class StudioController extends BaseController
                 'harborCss' => $this->helper->url->dir().'plugins/Harbor/Assets/css/tokens.css',
                 'language' => $this->userSession->getLanguage() ?: 'en',
                 'scene' => $scene,
+                'saveUrl' => $saveUrl,
                 'csrf' => $this->token->getReusableCSRFToken(),
                 'showChat' => class_exists(ProviderRegistry::class) && (new ProviderRegistry($this->container))->isReady(),
             ]));
@@ -48,7 +55,7 @@ class StudioController extends BaseController
         $userId = (int) $this->userSession->getId();
         if (! $this->userModel->isActive($userId)
             || ! $this->projectModel->exists($projectId)
-            || (! $this->userSession->isAdmin() && $this->projectUserRoleModel->getUserRole($projectId, $userId) === '')) {
+            || (! $this->userSession->isAdmin() && $this->helper->projectRole->getProjectUserRole($projectId) === '')) {
             throw new AccessForbiddenException();
         }
 
