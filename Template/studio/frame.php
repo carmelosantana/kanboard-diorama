@@ -16,6 +16,7 @@
 <?php else: ?>
     <script type="module" id="diorama-boot" nonce="<?= $nonce ?>">
 <?php readfile(__DIR__.'/../../Assets/js/lib/bridge.js') ?>
+<?php readfile(__DIR__.'/../../Assets/js/lib/module-urls.js') ?>
 <?php readfile(__DIR__.'/../../Assets/js/runtime/boot.js') ?>
     </script>
 <?php endif ?>
