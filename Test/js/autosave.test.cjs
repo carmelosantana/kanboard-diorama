@@ -15,15 +15,14 @@ function fixture(createAutosave) {
     let scheduled;
     const autosave = createAutosave({
         updatedAt: 10,
-        post(payload) {
+        post(payload, options) {
             const request = deferred();
-            requests.push({payload, ...request});
+            requests.push({payload, options, ...request});
             return request.promise;
         },
         onConflict: updatedAt => conflicts.push(updatedAt),
         onError: () => failures.push('failed'),
         schedule(fn, delay) {
-            assert.equal(delay, 2000);
             assert.equal(scheduled, undefined, 'only one timer may be scheduled');
             scheduled = {fn, at: now + delay};
             return scheduled;
@@ -87,7 +86,7 @@ test('a 409 pauses autosave until keep mine explicitly retries the newest edits'
     assert.deepEqual(conflicts, [20, 21]);
 });
 
-test('a failed POST preserves pending fields for the next edit', async () => {
+test('a failed POST retries once after five seconds and preserves pending fields', async () => {
     const {createAutosave} = await import('../../Assets/js/lib/autosave.js');
     const {autosave, requests, failures, advance} = fixture(createAutosave);
     autosave.edit({locks: ['sky']});
@@ -95,13 +94,42 @@ test('a failed POST preserves pending fields for the next edit', async () => {
     requests[0].resolve({ok: false, status: 500});
     await first;
     assert.deepEqual(failures, ['failed']);
-    assert.equal(advance(), undefined);
+    await advance(4999);
+    assert.equal(requests.length, 1);
+    const retry = advance(1);
+    assert.deepEqual(requests[1].payload, {locks: ['sky'], updated_at: 10});
+    requests[1].resolve({ok: false, status: 500});
+    await retry;
+    await advance(10000);
+    assert.equal(requests.length, 2);
 
     autosave.edit({code: 'two'});
-    const retry = advance();
-    assert.deepEqual(requests[1].payload, {code: 'two', locks: ['sky'], updated_at: 10});
-    requests[1].resolve({ok: true, json: async () => ({updated_at: 11})});
-    await retry;
+    const next = advance();
+    assert.deepEqual(requests[2].payload, {code: 'two', locks: ['sky'], updated_at: 10});
+    requests[2].resolve({ok: true, json: async () => ({updated_at: 11})});
+    await next;
+});
+
+test('flushNow bypasses the timer and queues a keepalive save behind a pending POST', async () => {
+    const {createAutosave} = await import('../../Assets/js/lib/autosave.js');
+    const {autosave, requests, advance} = fixture(createAutosave);
+    assert.equal(autosave.hasUnsavedChanges, false);
+    autosave.edit({code: 'one'});
+    assert.equal(autosave.hasUnsavedChanges, true);
+    const first = autosave.flushNow();
+    assert.equal(requests.length, 1);
+    assert.equal(autosave.hasUnsavedChanges, true);
+    autosave.edit({code: 'two'});
+    autosave.flushNow({keepalive: true});
+    await advance();
+    assert.equal(requests.length, 1);
+    requests[0].resolve({ok: true, json: async () => ({updated_at: 11})});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests[1].payload, {code: 'two', updated_at: 11});
+    assert.equal(requests[1].options.keepalive, true);
+    requests[1].resolve({ok: true, json: async () => ({updated_at: 12})});
+    await first;
+    assert.equal(autosave.hasUnsavedChanges, false);
 });
 
 test('setCode pushes the old code and undo keeps the last 50 states', async () => {
@@ -119,4 +147,93 @@ test('setCode pushes the old code and undo keeps the last 50 states', async () =
     assert.equal(history.canUndo, false);
     history.undo();
     assert.equal(code, '1');
+});
+
+test('undo restores the latest typed text before stepping back through populate', async () => {
+    const {createCodeHistory} = await import('../../Assets/js/lib/autosave.js');
+    const {populate} = await import('../../Assets/js/lib/populate.js');
+    let code = '';
+    const history = createCodeHistory(() => code, value => { code = value; });
+    code = 'box();';
+    history.recordEdit();
+    history.setCode(populate(code, 'rocks'));
+    const populated = code;
+    code += '\nsphere();';
+    history.recordEdit();
+    const typed = code;
+    code += '\nplane();';
+    history.recordEdit();
+    history.undo();
+    assert.equal(code, typed);
+    history.undo();
+    assert.equal(code, populated);
+    history.undo();
+    assert.equal(code, 'box();');
+});
+
+test('Studio saves lock changes immediately and flushes unsaved typing on exit', async t => {
+    const {startStudio} = await import('../../Assets/js/studio.js');
+    class Element extends EventTarget {
+        dataset = {};
+        textContent = '';
+        before() {}
+        after() {}
+        append() {}
+        setAttribute() {}
+    }
+    const elements = Object.fromEntries(
+        ['shell', 'diorama-frame', 'code', 'run', 'autorun', 'gutter', 'overlay', 'log', 'populate']
+            .map(id => [id, new Element()]),
+    );
+    const {shell, code} = elements;
+    const roll = new Element();
+    roll.dataset.roll = 'sky';
+    let lock;
+    roll.after = control => { lock = control; };
+    shell.querySelectorAll = () => [roll];
+    shell.querySelector = () => new Element();
+    shell.dataset = {scene: '{"updated_at":10}', saveUrl: '/save', csrf: 'token'};
+    elements['diorama-frame'].src = 'https://kanboard.example/frame#nonce';
+    code.value = '';
+    const document = Object.assign(new EventTarget(), {
+        visibilityState: 'visible',
+        getElementById: id => elements[id],
+        createElement: () => new Element(),
+    });
+    const window = new EventTarget();
+    Object.assign(globalThis, {document, window});
+    t.after(() => {
+        delete globalThis.document;
+        delete globalThis.window;
+    });
+    t.mock.method(globalThis, 'setTimeout', () => 1);
+    t.mock.method(globalThis, 'fetch', async () => ({
+        ok: true,
+        json: async () => ({updated_at: 10 + fetch.mock.callCount()}),
+    }));
+
+    startStudio();
+    lock.dispatchEvent(new Event('click'));
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.deepEqual(JSON.parse(fetch.mock.calls[0].arguments[1].body), {locks: ['sky'], updated_at: 10});
+    await new Promise(resolve => setImmediate(resolve));
+
+    code.value = 'box();';
+    code.dispatchEvent(new Event('input'));
+    const unload = new Event('beforeunload', {cancelable: true});
+    assert.equal(window.dispatchEvent(unload), false);
+    document.visibilityState = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(fetch.mock.calls[1].arguments[1].keepalive, true);
+    assert.deepEqual(JSON.parse(fetch.mock.calls[1].arguments[1].body), {code: 'box();', updated_at: 11});
+    assert.equal(window.dispatchEvent(new Event('beforeunload', {cancelable: true})), false);
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(window.dispatchEvent(new Event('beforeunload', {cancelable: true})), true);
+    code.value = 'sphere();';
+    code.dispatchEvent(new Event('input'));
+    window.dispatchEvent(new Event('pagehide'));
+    assert.equal(fetch.mock.callCount(), 3);
+    assert.equal(fetch.mock.calls[2].arguments[1].keepalive, true);
 });

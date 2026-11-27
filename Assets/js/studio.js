@@ -61,19 +61,40 @@ export function startStudio() {
     };
     showSaveStatus();
     runButton.after(saveStatus, reload, keepMine);
-    reload.addEventListener('click', () => window.location.reload());
+    let discardingChanges = false;
+    reload.addEventListener('click', () => {
+        discardingChanges = true;
+        window.location.reload();
+    });
     const autosave = shell.dataset.saveUrl ? createAutosave({
         updatedAt: Number(scene.updated_at),
-        post: payload => fetch(shell.dataset.saveUrl, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': shell.dataset.csrf},
-            body: JSON.stringify(payload),
-        }),
+        post: (payload, {keepalive}) => {
+            const body = JSON.stringify(payload);
+            return fetch(shell.dataset.saveUrl, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': shell.dataset.csrf},
+                body,
+                // Fetch caps keepalive request bodies at 64 KiB.
+                keepalive: keepalive && new TextEncoder().encode(body).byteLength <= 64 * 1024,
+            });
+        },
         onConflict: version => showSaveStatus(strings.saveConflict, true, version),
         onError: () => showSaveStatus(strings.saveFailed),
         onSaved: showSaveStatus,
     }) : null;
+    if (autosave) {
+        const flushOnExit = () => { void autosave.flushNow({keepalive: true}); };
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') flushOnExit();
+        });
+        window.addEventListener('pagehide', flushOnExit);
+        window.addEventListener('beforeunload', event => {
+            if (discardingChanges || !autosave.hasUnsavedChanges) return;
+            event.preventDefault();
+            event.returnValue = true;
+        });
+    }
     keepMine.addEventListener('click', () => {
         showSaveStatus();
         void autosave?.keepMine();
@@ -108,6 +129,7 @@ export function startStudio() {
             locks = locks.includes(group) ? locks.filter(name => name !== group) : [...locks, group];
             refreshControls();
             autosave?.edit({locks});
+            void autosave?.flushNow();
         });
     }
 
@@ -146,8 +168,7 @@ export function startStudio() {
         if (Number.isInteger(errorLine) && errorLine >= 1 && errorLine <= count) {
             const mark = document.createElement('mark');
             mark.textContent = String(errorLine);
-            mark.style.backgroundColor = 'var(--destructive)';
-            mark.style.color = 'var(--destructive-foreground)';
+            mark.className = 'gutter-error';
             const before = numbers.slice(0, errorLine - 1).join('\n');
             const after = numbers.slice(errorLine).join('\n');
             gutter.replaceChildren(before ? before + '\n' : '', mark, after ? '\n' + after : '');
@@ -187,10 +208,12 @@ export function startStudio() {
     live.disabled = false;
     live.addEventListener('change', scheduleRun);
     code.addEventListener('scroll', () => { gutter.scrollTop = code.scrollTop; });
-    code.addEventListener('input', () => {
+    function onCodeInput() {
+        codeHistory.recordEdit();
         codeChanged();
         scheduleRun();
-    });
+    }
+    code.addEventListener('input', onCodeInput);
     code.addEventListener('keydown', event => {
         if (event.isComposing) return;
         const escaped = leaveEditor;
@@ -202,8 +225,7 @@ export function startStudio() {
             && !event.altKey && !escaped) {
             event.preventDefault();
             code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end');
-            codeChanged();
-            scheduleRun();
+            onCodeInput();
         }
     });
     code.addEventListener('blur', () => { leaveEditor = false; });

@@ -7,20 +7,31 @@ export function createAutosave({
     let saving = false;
     let paused = false;
     let conflictVersion;
+    let keepaliveRequested = false;
 
     function clearTimer() {
         if (timer !== undefined) cancel(timer);
         timer = undefined;
     }
 
-    async function flush() {
+    function scheduleFlush(delay, retry = false) {
+        clearTimer();
+        timer = schedule(() => {
+            timer = undefined;
+            return flush(retry);
+        }, delay);
+    }
+
+    async function flush(retry = false) {
         if (paused || saving || !pending) return;
         const changes = pending;
+        const keepalive = keepaliveRequested;
         pending = undefined;
+        keepaliveRequested = false;
         saving = true;
         let failed = false;
         try {
-            const response = await post({...changes, updated_at: updatedAt});
+            const response = await post({...changes, updated_at: updatedAt}, {keepalive});
             if (response.status === 409) {
                 paused = true;
                 clearTimer();
@@ -38,6 +49,8 @@ export function createAutosave({
         } catch {
             pending = {...changes, ...pending};
             failed = true;
+            keepaliveRequested ||= keepalive;
+            if (!retry) scheduleFlush(5000, true);
             onError?.();
         } finally {
             saving = false;
@@ -47,14 +60,19 @@ export function createAutosave({
     }
 
     return {
+        get hasUnsavedChanges() {
+            return saving || pending !== undefined;
+        },
         edit(changes) {
             pending = {...pending, ...changes};
             if (paused) return;
+            scheduleFlush(2000);
+        },
+        flushNow({keepalive = false} = {}) {
+            if (paused || !pending) return;
+            keepaliveRequested ||= keepalive;
             clearTimer();
-            timer = schedule(() => {
-                timer = undefined;
-                return flush();
-            }, 2000);
+            return flush();
         },
         keepMine() {
             if (!paused || !Number.isSafeInteger(conflictVersion)) return;
@@ -67,19 +85,35 @@ export function createAutosave({
 
 export function createCodeHistory(read, write) {
     const states = [];
+    let current = read();
+
+    function remember(value) {
+        if (value === states.at(-1)) return;
+        states.push(value);
+        if (states.length > 50) states.shift();
+    }
+
     return {
         get canUndo() {
             return states.length > 0;
         },
+        recordEdit() {
+            const value = read();
+            if (value === current) return;
+            remember(current);
+            current = value;
+        },
         setCode(value) {
             const previous = read();
             if (value === previous) return;
-            states.push(previous);
-            if (states.length > 50) states.shift();
+            remember(previous);
+            current = value;
             write(value);
         },
         undo() {
-            if (states.length) write(states.pop());
+            if (!states.length) return;
+            current = states.pop();
+            write(current);
         },
     };
 }

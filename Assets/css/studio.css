@@ -71,6 +71,7 @@ body { background: var(--background); color: var(--foreground); font: 13px/1.45 
     border-right: 1px solid var(--border);
     font: inherit;
 }
+.gutter-error { background: var(--destructive); color: var(--destructive-foreground); }
 #code { resize: none; border: 0; padding: var(--space-3); background: transparent; color: var(--foreground);
     font: inherit; tab-size: 2; white-space: pre; overflow: auto; }
 [data-slot="log-viewer"] { max-height: 28%; overflow: auto; padding: var(--space-2) var(--space-3);
