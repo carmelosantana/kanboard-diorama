@@ -13,24 +13,32 @@ creates the core blob first, rewrites `./three.core.js` in the Three.js entry,
 then imports the entry by URL. Any supplied add-ons follow the same dependency
 resolution. The blob URLs remain valid for the life of the frame.
 
+The rewriter handles the literal import forms used by the vendored modules. Its
+regex-literal handling is limited to literals following an equals sign. User
+scene code bypasses the rewriter. Every future vendored package must pass the
+real-load test in `Test/js/module-urls.test.cjs` before using this loader. The
+test imports every supplied module from its rewritten URL and checks for
+unresolved Three.js specifiers.
+
 Firefox rejected a dynamic import map because the module boot script had
 already started loading. Specifier rewriting removes that dependency on import
 map timing. The frame posts `ready` after the WebGL draw call.
 
 ## Results
 
-The orchestrator ran the original loader in Playwright 1.62.1 against a
-standalone server with the frame's CSP and `X-Frame-Options` headers.
+Every row in the Playwright 1.62.1 run targeted the shipped specifier-rewrite
+loader from `3d6e3a6`, which uses no import map. The orchestrator inlined
+`bridge.js`, `module-urls.js` and `boot.js` in template order and served the frame
+with the same CSP and `X-Frame-Options` headers.
 
 | Browser | Render result | Evidence |
 | --- | --- | --- |
-| Chromium 151.0.7922.34 via Playwright (SwiftShader WebGL) | Rendered in an opaque frame with the original loader | Screenshot showed the cube and `self.origin === "null"`. The local fallback check stopped at browser launch with `shutdown: Operation not permitted`. |
-| Firefox via Playwright | Refused the dynamic import map. Render check for the fallback is pending with the orchestrator. | With the fallback, the local run reached `WebGLRenderer` in the opaque frame. Firefox exhausted its local WebGL2 driver options. |
-| WebKit via Playwright | Render check pending | The orchestrator's host lacks `libavif.so.16`. |
+| Chromium 151.0.7922.34 (SwiftShader) | Ready | `self.origin` was `"null"`. The canvas screenshot showed the cube. |
+| Firefox 153.0 (Playwright build) | Ready | `self.origin` was `"null"`. The canvas screenshot showed the cube. |
+| WebKit via Playwright | Pending: host lacks `libavif.so.16` | Browser launch failed. |
 
-`../testing/run-plugin-tests.sh Diorama && node --test Test/js/bridge.test.cjs`
-exited 0. PHPUnit reported `OK (8 tests, 96 assertions)`. Node passed the
-bridge and module-loader tests, including dependency ordering.
+`../testing/run-plugin-tests.sh Diorama && node --test Test/js/*.test.cjs`
+runs the PHP frame tests, the bridge checks and the module-loader tests.
 
 ## Reproduce the browser check
 

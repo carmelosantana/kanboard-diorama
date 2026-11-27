@@ -1,6 +1,8 @@
 const comment = String.raw`//[^\r\n]*|/\*[\s\S]*?\*/`;
 const trivia = String.raw`(?:\s|${comment})*`;
 const quoted = String.raw`"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'`;
+const regexClass = String.raw`\[(?:\\[^\r\n]|[^\]\\\r\n])*\]`;
+const regexAfterEquals = String.raw`=${trivia}/(?:\\[^\r\n]|${regexClass}|[^/\[\\\r\n])+/[a-z]*`;
 const identifier = String.raw`[$\w]+`;
 const namespace = String.raw`\*${trivia}as\b${trivia}${identifier}`;
 const named = String.raw`\{(?:${comment}|${quoted}|[^}/'"]|/(?![/*]))*\}`;
@@ -9,9 +11,10 @@ const importPrefix = String.raw`import\b${trivia}(?:\(${trivia}|${bindings}${tri
 const exportPrefix = String.raw`export\b${trivia}(?:${namespace}|\*|${named})${trivia}from\b${trivia}`;
 
 // Match the literal import and re-export forms used by the vendored modules.
-// Consume comments, strings and shader templates as units while scanning.
+// Consume comments, strings, shader templates and regex literals after an equals sign.
+// This scanner handles vendored modules covered by the real-load test. Scene code bypasses it.
 const moduleSpecifiers = new RegExp(
-    String.raw`(?<![.\w$])(${importPrefix}|${exportPrefix})(${quoted})|${comment}|${quoted}|\x60(?:\\[\s\S]|[^\x60\\])*\x60`,
+    String.raw`(?<![.\w$])(${importPrefix}|${exportPrefix})(${quoted})|${comment}|${quoted}|\x60(?:\\[\s\S]|[^\x60\\])*\x60|${regexAfterEquals}`,
     'g',
 );
 
@@ -28,6 +31,7 @@ export function rewriteSpecifiers(source, urlMap) {
 }
 
 function dependencyKey(module, specifier) {
+    // bridge.js posts three.module.js as `three` and its sibling three.core.js as `three-core`.
     if (module === 'three' && specifier === './three.core.js') return 'three-core';
     if (specifier.startsWith('./') || specifier.startsWith('../')) {
         const base = new URL(module, 'https://diorama.invalid/');
