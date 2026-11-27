@@ -1,0 +1,107 @@
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {resolve} = require('node:path');
+const {test} = require('node:test');
+
+const moduleUrls = import('../../Assets/js/lib/module-urls.js');
+
+test('rewrites literal module specifiers without touching comments or other strings', async () => {
+    const {rewriteSpecifiers} = await moduleUrls;
+    const source = [
+        "import {Scene} from 'three';",
+        'export {Vector3} from "three";',
+        "const core = import('./three.core.js');",
+        "export * from './three.core.js';",
+        "import /* load addon */ 'three/addons/x.js';",
+        'const addon = import(/* optional */ "three/addons/x.js");',
+        "const label = 'three';",
+        'const example = "import(\'three\')";',
+        "const shader = `import('three')`;",
+        "// import('three')",
+        "/* export * from 'three'; */",
+        "object.import('three');",
+        "import external from 'unmapped';",
+    ];
+    const expected = [
+        'import {Scene} from "blob:three";',
+        'export {Vector3} from "blob:three";',
+        'const core = import("blob:core");',
+        'export * from "blob:core";',
+        'import /* load addon */ "blob:addon";',
+        'const addon = import(/* optional */ "blob:addon");',
+        ...source.slice(6),
+    ];
+    const urls = new Map([['three', 'blob:three'], ['./three.core.js', 'blob:core'], ['three/addons/x.js', 'blob:addon']]);
+
+    assert.equal(rewriteSpecifiers(source.join('\n'), urls), expected.join('\n'));
+});
+
+test('creates blob URLs only after their dependencies, even with dependents listed first', async () => {
+    const {createModuleUrls} = await moduleUrls;
+    const sources = {
+        'three/addons/loaders/Example.js': "import 'three'; export * from '../utils/x.js';",
+        three: "export * from './three.core.js';",
+        'three/addons/utils/x.js': "export {Scene} from 'three';",
+        'three-core': 'export class Scene {}',
+    };
+    const blobs = [];
+    const urls = createModuleUrls(sources, source => {
+        blobs.push(source);
+        return 'blob:' + blobs.length;
+    });
+
+    assert.deepEqual(blobs, [
+        'export class Scene {}',
+        'export * from "blob:1";',
+        'export {Scene} from "blob:2";',
+        'import "blob:2"; export * from "blob:3";',
+    ]);
+    assert.equal(urls.get('three'), 'blob:2');
+    assert.equal(urls.get('three/addons/loaders/Example.js'), 'blob:4');
+});
+
+test('fails before creating a blob whose dependency has no module source', async () => {
+    const {createModuleUrls} = await moduleUrls;
+    assert.throws(
+        () => createModuleUrls({three: "import './three.core.js';"}, () => assert.fail('unexpected blob')),
+        /Missing module source.*three-core/,
+    );
+});
+
+test('rewrites an import after a regex literal containing quotes and a backtick', async () => {
+    const {rewriteSpecifiers} = await moduleUrls;
+    const pattern = "const pattern = /['\"`]/;";
+    const source = pattern + "\nimport {Scene} from 'three';";
+    const urls = new Map([['three', 'blob:three']]);
+
+    assert.equal(rewriteSpecifiers(source, urls), pattern + '\nimport {Scene} from "blob:three";');
+});
+
+test('loads both vendored Three.js build files and all six add-ons from rewritten URLs', async () => {
+    const {createModuleUrls} = await moduleUrls;
+    const vendor = resolve(__dirname, '../../Assets/vendor/three@0.187.0');
+    const files = {
+        three: 'build/three.module.js',
+        'three-core': 'build/three.core.js',
+        'three/addons/controls/OrbitControls.js': 'addons/controls/OrbitControls.js',
+        'three/addons/loaders/GLTFLoader.js': 'addons/loaders/GLTFLoader.js',
+        'three/addons/objects/Sky.js': 'addons/objects/Sky.js',
+        'three/addons/objects/Water.js': 'addons/objects/Water.js',
+        'three/addons/utils/BufferGeometryUtils.js': 'addons/utils/BufferGeometryUtils.js',
+        'three/addons/utils/SkeletonUtils.js': 'addons/utils/SkeletonUtils.js',
+    };
+    const sources = Object.fromEntries(Object.entries(files).map(([specifier, file]) =>
+        [specifier, readFileSync(resolve(vendor, file), 'utf8')],
+    ));
+    const urls = createModuleUrls(sources, source => {
+        // Three.js documents bare specifiers in JSDoc examples.
+        const code = source.replace(/^\s*\* @three_import .*$/gm, '');
+        const bareImport = code.match(/\b(?:from\s*|import\s*(?:\(\s*)?)['"](?:three|three\/addons\/[^'"]+)['"]/);
+        assert.equal(bareImport?.[0], undefined, 'Found an unrewritten Three.js specifier');
+        return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+    });
+
+    for (const specifier of Object.keys(files)) {
+        await assert.doesNotReject(() => import(urls.get(specifier)), specifier);
+    }
+});
