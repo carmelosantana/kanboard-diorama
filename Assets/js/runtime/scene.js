@@ -85,6 +85,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
     let environment = null;
     let lastCamera = null;
     let lastCompilation;
+    let lastRun;
     let current;
     let runId = 0;
     let disposed = false;
@@ -209,13 +210,15 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
         let nextEnvironment;
         let paramDefs;
         try {
+            const values = params instanceof Map ? params : new Map(Object.entries(params ?? {}));
+            lastRun = {code, params: values};
             if (!lastCompilation || lastCompilation.code !== code) lastCompilation = {code, result: compile(code)};
             const compiled = await lastCompilation.result;
             url = compiled.url;
             if (id !== runId) return;
             build = createApi({
                 THREE, Sky, Water, waterNormals: getWaterNormals,
-                params: params instanceof Map ? params : new Map(Object.entries(params ?? {})),
+                params: values,
                 loadModel(options, group) {
                     const {url, atlas, shadow} = options;
                     if (typeof url !== 'string' || !url) throw new Error(strings.modelUrlRequired);
@@ -305,6 +308,11 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
         scene, camera, render, dispose,
         handleMessage(message) {
             if (message.type === 'run') return run(message);
+            if (message.type === 'set-param' && lastRun && typeof message.name === 'string') {
+                const params = new Map(lastRun.params);
+                params.set(message.name, message.value);
+                return run({code: lastRun.code, params});
+            }
             if (message.type === 'asset') receiveAsset(message);
         },
     };

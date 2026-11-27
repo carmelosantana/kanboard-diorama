@@ -1,30 +1,60 @@
-const channelNonce = location.hash.slice(1);
+async function loadSceneRuntime(modules, reply, frameWindow) {
+    const urls = createModuleUrls(modules, source =>
+        URL.createObjectURL(new Blob([source], {type: 'text/javascript'})),
+    );
+    const [THREE, {GLTFLoader}, {Sky}, {Water}, {createSceneRuntime}] = await Promise.all([
+        import(urls.get('three')),
+        import(urls.get('three/addons/loaders/GLTFLoader.js')),
+        import(urls.get('three/addons/objects/Sky.js')),
+        import(urls.get('three/addons/objects/Water.js')),
+        import(urls.get('js/runtime/scene.js')),
+    ]);
+    const renderer = new THREE.WebGLRenderer({antialias: true});
+    const runtime = createSceneRuntime({THREE, GLTFLoader, Sky, Water, renderer, reply});
+    const {body} = frameWindow.document;
+    body.style.margin = '0';
+    renderer.domElement.style.display = 'block';
+    body.append(renderer.domElement);
 
-window.addEventListener('message', async function loadRuntime(event) {
-    const message = acceptMessage(event, window.parent, channelNonce);
-    if (window.parent === window || message?.type !== 'load-runtime') return;
-    window.removeEventListener('message', loadRuntime);
-
-    const reply = (type) => window.parent.postMessage({type, nonce: channelNonce}, event.origin);
-    try {
-        // Later addon and scene imports can reuse these URLs until the frame unloads.
-        const urls = createModuleUrls(message.modules, source =>
-            URL.createObjectURL(new Blob([source], {type: 'text/javascript'})),
-        );
-        const three = await import(urls.get('three'));
-        const renderer = new three.WebGLRenderer({antialias: true});
-        const scene = new three.Scene();
-        const camera = new three.PerspectiveCamera(50, 2, 0.1, 10);
-        camera.position.z = 3;
-        const box = new three.Mesh(new three.BoxGeometry(), new three.MeshNormalMaterial());
-        box.rotation.set(0.4, 0.6, 0);
-        scene.add(box);
-        renderer.setSize(300, 150, false);
-        document.body.append(renderer.domElement);
-        renderer.render(scene, camera);
-        reply('ready');
-    } catch (error) {
-        console.error(error);
-        reply('error');
+    function resize() {
+        const width = Math.max(1, frameWindow.innerWidth);
+        const height = Math.max(1, frameWindow.innerHeight);
+        runtime.camera.aspect = width / height;
+        runtime.camera.updateProjectionMatrix();
+        renderer.setSize(width, height, false);
     }
-});
+    resize();
+    frameWindow.addEventListener('resize', resize);
+    const start = performance.now();
+    renderer.setAnimationLoop(time => runtime.render((time - start) / 1000));
+    return runtime;
+}
+
+export function startRuntimeFrame(frameWindow, nonce, loadRuntime = loadSceneRuntime) {
+    const parent = frameWindow.parent;
+    if (parent === frameWindow) return;
+
+    let parentOrigin;
+    let runtime;
+    const reply = (type, payload) => parent.postMessage({...payload, type, nonce}, parentOrigin);
+    frameWindow.addEventListener('message', async event => {
+        const message = acceptMessage(event, parent, nonce);
+        if (!message) return;
+
+        if (parentOrigin === undefined) {
+            if (message.type !== 'load-runtime') return;
+            parentOrigin = event.origin;
+            try {
+                runtime = await loadRuntime(message.modules, reply, frameWindow);
+                reply('ready');
+            } catch (error) {
+                reply('error', {line: null, message: String(error?.message ?? error)});
+            }
+            return;
+        }
+
+        if (event.origin === parentOrigin && ['run', 'set-param', 'asset'].includes(message.type)) {
+            return runtime?.handleMessage(message);
+        }
+    });
+}

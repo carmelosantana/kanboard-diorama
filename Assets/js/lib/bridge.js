@@ -3,6 +3,21 @@ const messageTypes = new Set([
     'ready', 'ran', 'error', 'need-asset', 'progress', 'frame-blob', 'gpu-info',
 ]);
 
+const threeVendor = 'vendor/three@0.187.0/';
+export const runtimeFiles = Object.freeze({
+    three: threeVendor + 'build/three.module.js',
+    'three-core': threeVendor + 'build/three.core.js',
+    'three/addons/loaders/GLTFLoader.js': threeVendor + 'addons/loaders/GLTFLoader.js',
+    'three/addons/objects/Sky.js': threeVendor + 'addons/objects/Sky.js',
+    'three/addons/objects/Water.js': threeVendor + 'addons/objects/Water.js',
+    'three/addons/utils/BufferGeometryUtils.js': threeVendor + 'addons/utils/BufferGeometryUtils.js',
+    'three/addons/utils/SkeletonUtils.js': threeVendor + 'addons/utils/SkeletonUtils.js',
+    'js/runtime/scene.js': 'js/runtime/scene.js',
+    'js/runtime/api.js': 'js/runtime/api.js',
+    'js/lib/noise.js': 'js/lib/noise.js',
+    'js/lib/errline.js': 'js/lib/errline.js',
+});
+
 export function acceptMessage(event, expectedWindow, nonce) {
     const {source, data} = event;
     if (source !== expectedWindow || !nonce || data?.nonce !== nonce || !messageTypes.has(data.type)) {
@@ -22,15 +37,13 @@ export function startFrame(frame, status) {
         if (event.origin !== 'null') return;
 
         if (data?.type === 'ready') frame.dataset.runtime = 'ready';
-        if (data?.type === 'error') reportError();
+        if (data?.type === 'error' && frame.dataset.runtime !== 'ready') reportError();
     });
 
     window.addEventListener('load', async () => {
-        const vendor = frame.dataset.assets + 'vendor/three@0.187.0/build/';
-        const files = {three: 'three.module.js', 'three-core': 'three.core.js'};
         try {
-            const sources = await Promise.all(Object.entries(files).map(async ([specifier, file]) => {
-                const response = await fetch(vendor + file);
+            const sources = await Promise.all(Object.entries(runtimeFiles).map(async ([specifier, file]) => {
+                const response = await fetch(frame.dataset.assets + file);
                 if (!response.ok) throw new Error();
                 return [specifier, await response.text()];
             }));

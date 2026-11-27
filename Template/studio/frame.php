@@ -18,6 +18,7 @@
 <?php readfile(__DIR__.'/../../Assets/js/lib/bridge.js') ?>
 <?php readfile(__DIR__.'/../../Assets/js/lib/module-urls.js') ?>
 <?php readfile(__DIR__.'/../../Assets/js/runtime/boot.js') ?>
+        startRuntimeFrame(window, location.hash.slice(1));
     </script>
 <?php endif ?>
 </body>

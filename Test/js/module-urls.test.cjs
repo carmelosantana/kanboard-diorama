@@ -77,31 +77,37 @@ test('rewrites an import after a regex literal containing quotes and a backtick'
     assert.equal(rewriteSpecifiers(source, urls), pattern + '\nimport {Scene} from "blob:three";');
 });
 
-test('loads both vendored Three.js build files and all six add-ons from rewritten URLs', async () => {
+test('loads the posted runtime modules and all vendored Three.js modules from rewritten URLs', async () => {
     const {createModuleUrls} = await moduleUrls;
-    const vendor = resolve(__dirname, '../../Assets/vendor/three@0.187.0');
-    const files = {
-        three: 'build/three.module.js',
-        'three-core': 'build/three.core.js',
-        'three/addons/controls/OrbitControls.js': 'addons/controls/OrbitControls.js',
-        'three/addons/loaders/GLTFLoader.js': 'addons/loaders/GLTFLoader.js',
-        'three/addons/objects/Sky.js': 'addons/objects/Sky.js',
-        'three/addons/objects/Water.js': 'addons/objects/Water.js',
-        'three/addons/utils/BufferGeometryUtils.js': 'addons/utils/BufferGeometryUtils.js',
-        'three/addons/utils/SkeletonUtils.js': 'addons/utils/SkeletonUtils.js',
-    };
-    const sources = Object.fromEntries(Object.entries(files).map(([specifier, file]) =>
-        [specifier, readFileSync(resolve(vendor, file), 'utf8')],
+    const {runtimeFiles} = await import('../../Assets/js/lib/bridge.js');
+    for (const key of ['js/runtime/scene.js', 'js/runtime/api.js', 'js/lib/noise.js', 'js/lib/errline.js']) {
+        assert.ok(Object.hasOwn(runtimeFiles, key), key);
+    }
+    const assets = resolve(__dirname, '../../Assets');
+    const sources = Object.fromEntries(Object.entries(runtimeFiles).map(([specifier, file]) =>
+        [specifier, readFileSync(resolve(assets, file), 'utf8')],
     ));
-    const urls = createModuleUrls(sources, source => {
+    const toDataUrl = source => {
         // Three.js documents bare specifiers in JSDoc examples.
         const code = source.replace(/^\s*\* @three_import .*$/gm, '');
         const bareImport = code.match(/\b(?:from\s*|import\s*(?:\(\s*)?)['"](?:three|three\/addons\/[^'"]+)['"]/);
         assert.equal(bareImport?.[0], undefined, 'Found an unrewritten Three.js specifier');
         return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-    });
+    };
+    const urls = createModuleUrls(sources, toDataUrl);
 
-    for (const specifier of Object.keys(files)) {
+    for (const specifier of Object.keys(runtimeFiles)) {
         await assert.doesNotReject(() => import(urls.get(specifier)), specifier);
     }
+    const {createSceneRuntime} = await import(urls.get('js/runtime/scene.js'));
+    assert.equal(typeof createSceneRuntime, 'function');
+
+    // OrbitControls is vendored for later tasks and isn't part of the posted module graph yet.
+    const orbit = 'three/addons/controls/OrbitControls.js';
+    const orbitUrls = createModuleUrls({
+        three: sources.three,
+        'three-core': sources['three-core'],
+        [orbit]: readFileSync(resolve(assets, 'vendor/three@0.187.0/addons/controls/OrbitControls.js'), 'utf8'),
+    }, toDataUrl);
+    await assert.doesNotReject(() => import(orbitUrls.get(orbit)), orbit);
 });

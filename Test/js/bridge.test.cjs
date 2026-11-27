@@ -43,3 +43,47 @@ test('guard: boot imports the rewritten Three blob, skips import maps and retain
     assert.doesNotMatch(boot, /revokeObjectURL/);
     assert.match(boot, /import\(\w+\.get\(['"]three['"]\)\)/);
 });
+
+test('frame dispatches runtime commands only from its parent on the bound channel', async () => {
+    // The iframe template concatenates these modules into one nonce-bearing script.
+    const source = ['lib/bridge.js', 'lib/module-urls.js', 'runtime/boot.js']
+        .map(file => readFileSync(resolve(__dirname, '../../Assets/js', file), 'utf8'))
+        .join('\n');
+    const {startRuntimeFrame} = await import('data:text/javascript,' + encodeURIComponent(source));
+    const received = [];
+    const replies = [];
+    const origin = 'https://kanboard.example';
+    const parent = {postMessage: (...args) => replies.push(args)};
+    let listener;
+    const frameWindow = {parent, addEventListener(type, callback) {
+        assert.equal(type, 'message');
+        listener = callback;
+    }};
+    const modules = {'js/runtime/scene.js': 'export {};'};
+    let loads = 0;
+    startRuntimeFrame(frameWindow, nonce, async (sources, reply) => {
+        assert.equal(sources, modules);
+        loads++;
+        return {handleMessage(message) {
+            received.push(message);
+            if (message.type === 'run') reply('ran', {objects: 1});
+        }};
+    });
+    const send = (data, event = {}) => listener({source: parent, origin, data: {nonce, ...data}, ...event});
+    const run = {type: 'run', code: 'box();', params: {size: 3}};
+    await send(run);
+    await send({type: 'load-runtime', modules});
+    await send({type: 'load-runtime', modules});
+    await send(run, {source: {}});
+    await send(run, {origin: 'https://other.example'});
+    await send({...run, nonce: 'wrong'});
+    await send({type: 'unknown'});
+    await send({type: 'ran'});
+    const setParam = {type: 'set-param', name: 'size', value: 4};
+    const asset = {type: 'asset', id: 1, bytes: new ArrayBuffer(8)};
+    for (const data of [run, setParam, asset]) await send(data);
+
+    assert.equal(loads, 1);
+    assert.deepEqual(received, [run, setParam, asset].map(data => ({nonce, ...data})));
+    assert.deepEqual(replies, [[{type: 'ready', nonce}, origin], [{type: 'ran', nonce, objects: 1}, origin]]);
+});

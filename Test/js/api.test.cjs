@@ -120,6 +120,22 @@ test('model requests bytes via the bridge and shares the load for a repeated URL
     runtime.dispose();
 });
 
+test('set-param rebuilds the current script with other parameters preserved', async () => {
+    const {runtime, messages} = await sceneFixture();
+    await runtime.handleMessage({type: 'set-param', name: 'width', value: 4});
+    assert.deepEqual(messages, []);
+    await runtime.handleMessage({
+        type: 'run',
+        code: "box({size: [param('width', 1, 5, 2), param('height', 1, 5, 2), 1]});",
+        params: {width: 3, height: 5},
+    });
+    await runtime.handleMessage({type: 'set-param', name: 'width', value: 4});
+    const {width, height} = runtime.scene.children[0].children[0].geometry.parameters;
+    assert.deepEqual([width, height], [4, 5]);
+    assert.deepEqual(messages.map(({type}) => type), ['ran', 'ran']);
+    runtime.dispose();
+});
+
 test('PMREM reuses equivalent skies and swaps or clears the target with the scene', async () => {
     const THREE = await threeModule;
     const targets = [];
