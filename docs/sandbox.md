@@ -27,7 +27,7 @@ map timing. The frame posts `ready` after the WebGL draw call.
 ## Results
 
 Every row in the Playwright 1.62.1 run targeted the shipped specifier-rewrite
-loader from `3d6e3a6`, which uses no import map. The orchestrator inlined
+loader at `cf3c766` (after the regex-literal fix), which uses no import map. The orchestrator inlined
 `bridge.js`, `module-urls.js` and `boot.js` in template order and served the frame
 with the same CSP and `X-Frame-Options` headers.
 
@@ -35,7 +35,7 @@ with the same CSP and `X-Frame-Options` headers.
 | --- | --- | --- |
 | Chromium 151.0.7922.34 (SwiftShader) | Ready | `self.origin` was `"null"`. The canvas screenshot showed the cube. |
 | Firefox 153.0 (Playwright build) | Ready | `self.origin` was `"null"`. The canvas screenshot showed the cube. |
-| WebKit via Playwright | Pending: host lacks `libavif.so.16` | Browser launch failed. |
+| WebKit 26.5 (Playwright build) | Ready | `self.origin` was `"null"`. The canvas screenshot showed the cube. WebKit logged an inline-stylesheet CSP refusal that did not affect rendering; the Studio page styling (Task 7) must use nonce'd or file stylesheets. |
 
 `../testing/run-plugin-tests.sh Diorama && node --test Test/js/*.test.cjs`
 runs the PHP frame tests, the bridge checks and the module-loader tests.
