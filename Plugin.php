@@ -12,6 +12,12 @@ class Plugin extends Base
     {
         $this->container['dioramaSceneModel'] = static fn ($container) => new SceneModel($container);
         $this->container['dioramaRevisionModel'] = static fn ($container) => new RevisionModel($container);
+
+        $this->route->addRoute('diorama/project/:project_id/scenes', 'SceneController', 'index', 'Diorama');
+        $this->route->addRoute('diorama/project/:project_id/scenes/create', 'SceneController', 'create', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id', 'SceneController', 'show', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id/save', 'SceneController', 'save', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id/delete', 'SceneController', 'delete', 'Diorama');
     }
 
     public function getPluginName(): string
