@@ -1,0 +1,128 @@
+[
+  {
+    "name": "THREE",
+    "signature": "THREE",
+    "doc": "Access the Three.js namespace.",
+    "example": "new THREE.Vector3(0, 1, 0)"
+  },
+  {
+    "name": "param",
+    "signature": "param(name, min, max, value, {step, group})",
+    "doc": "Declare a slider and return its saved or default number.",
+    "example": "param('height', 0, 10, 2, {group: 'terrain'})"
+  },
+  {
+    "name": "choice",
+    "signature": "choice(name, options, value, {group})",
+    "doc": "Declare a selector and return its saved option or the default.",
+    "example": "choice('finish', ['glass', 'metal'], 'glass')"
+  },
+  {
+    "name": "groundAt",
+    "signature": "groundAt(x, z)",
+    "doc": "Get the latest terrain height at a horizontal position, or zero before any terrain.",
+    "example": "groundAt(4, 2)"
+  },
+  {
+    "name": "model",
+    "signature": "model({url, atlas, pos, rot, scale, shadow})",
+    "doc": "Load a GLB asset through the Studio bridge, with an optional texture atlas.",
+    "example": "model({url: 'tree.glb', pos: [0, 0, 2]})"
+  },
+  {
+    "name": "seed",
+    "signature": "seed(value)",
+    "doc": "Set the default seed for rand and scatter.",
+    "example": "seed(42)"
+  },
+  {
+    "name": "rand",
+    "signature": "rand(seed)",
+    "doc": "Create a seeded generator of numbers in the interval [0, 1).",
+    "example": "const random = rand(42)"
+  },
+  {
+    "name": "noise",
+    "signature": "noise(x, y)",
+    "doc": "Sample smooth seeded two-dimensional value noise.",
+    "example": "noise(0.25, 0.5)"
+  },
+  {
+    "name": "animate",
+    "signature": "animate(fn)",
+    "doc": "Call fn with the elapsed time in seconds on each live frame.",
+    "example": "const ball = sphere(); animate(t => { ball.position.y = Math.sin(t); });"
+  },
+  {
+    "name": "camera",
+    "signature": "camera({pos, target, fov})",
+    "doc": "Set the camera position, aim point and vertical field of view in degrees.",
+    "example": "camera({pos: [-5, 3, 8], target: [0, 0, 0], fov: 50})"
+  },
+  {
+    "name": "fog",
+    "signature": "fog({color, density})",
+    "doc": "Set exponential fog for the scene.",
+    "example": "fog({color: 'wheat', density: 0.015})"
+  },
+  {
+    "name": "sky",
+    "signature": "sky({elevation, azimuth, turbidity, rayleigh, clouds})",
+    "doc": "Add a sky and set the sun direction from elevation and azimuth in degrees.",
+    "example": "sky({elevation: 12, clouds: 0.2})"
+  },
+  {
+    "name": "sun",
+    "signature": "sun({color, intensity, area})",
+    "doc": "Add directional and hemisphere lights using the current sky direction.",
+    "example": "sun({intensity: 2, area: 30})"
+  },
+  {
+    "name": "terrain",
+    "signature": "terrain({size, segments, height, low, high, blend})",
+    "doc": "Build a heightfield from height(x, z), with colors blended by elevation.",
+    "example": "terrain({size: 80, height: (x, z) => noise(x / 8, z / 8) * 4})"
+  },
+  {
+    "name": "water",
+    "signature": "water({level, color, distortion})",
+    "doc": "Add a reflective water plane at the given level.",
+    "example": "water({level: -1, distortion: 2})"
+  },
+  {
+    "name": "sphere",
+    "signature": "sphere({r, pos, rot, scale, shadow, material})",
+    "doc": "Add a sphere with the given radius and material.",
+    "example": "sphere({r: 2, pos: [0, 2, 0], material: 'metal'})"
+  },
+  {
+    "name": "box",
+    "signature": "box({size, pos, rot, scale, shadow, material})",
+    "doc": "Add a box with width, height and depth.",
+    "example": "box({size: [2, 1, 3]})"
+  },
+  {
+    "name": "torus",
+    "signature": "torus({r, tube, pos, rot, scale, shadow, material})",
+    "doc": "Add a torus knot with the given radius and tube radius.",
+    "example": "torus({r: 2, tube: 0.4})"
+  },
+  {
+    "name": "rock",
+    "signature": "rock({seed, detail, color, pos, rot, scale, shadow})",
+    "doc": "Add a rock with seeded vertex displacement.",
+    "example": "rock({seed: 12, scale: [2, 1, 1]})"
+  },
+  {
+    "name": "palm",
+    "signature": "palm({height, lean, trunk, leaf, pos, rot, scale, shadow})",
+    "doc": "Add a palm with a curved trunk and leaf canopy.",
+    "example": "palm({height: 5, pos: [4, 0, 1]})"
+  },
+  {
+    "name": "scatter",
+    "signature": "scatter(count, [x0, z0, x1, z1], make, seed)",
+    "doc": "Call make(x, z, random, index) at seeded positions inside a rectangle.",
+    "example": "scatter(12, [-10, -10, 10, 10], (x, z) => rock({pos: [x, groundAt(x, z), z]}))"
+  }
+]
