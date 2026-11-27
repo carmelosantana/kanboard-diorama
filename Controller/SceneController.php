@@ -22,8 +22,24 @@ class SceneController extends BaseController
 
         $projectId = $this->request->getIntegerParam('project_id');
         $this->requireProjectRole($projectId);
-        $scenes = $this->dioramaSceneModel->getAllByProject($projectId);
-        $this->response->json(['scenes' => array_map($this->decodeScene(...), $scenes)]);
+        $this->response->json(['scenes' => $this->dioramaSceneModel->listSummaries($projectId)]);
+    }
+
+    public function gallery(): void
+    {
+        if (! $this->requireMethod('GET')) {
+            return;
+        }
+
+        $projectId = $this->request->getIntegerParam('project_id');
+        $role = $this->requireProjectRole($projectId);
+        $project = $this->projectModel->getById($projectId);
+        $this->response->html($this->helper->layout->app('Diorama:project/scenes', [
+            'project' => $project,
+            'title' => $project['name'],
+            'scenes' => $this->dioramaSceneModel->listSummaries($projectId),
+            'canCreate' => $role !== Role::PROJECT_VIEWER,
+        ]));
     }
 
     public function show(): void
@@ -51,13 +67,32 @@ class SceneController extends BaseController
             return;
         }
 
-        $id = $this->dioramaSceneModel->create([
+        $values = [
             'project_id' => $projectId,
             'creator_id' => (int) $this->userSession->getId(),
             'title' => trim($title),
-        ]);
+        ];
+        $taskId = $this->request->getRawValue('task_id');
+        if ($taskId !== null) {
+            $taskId = filter_var($taskId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $task = $taskId === false ? null : $this->taskFinderModel->getById($taskId);
+            if ((int) ($task['project_id'] ?? 0) !== $projectId) {
+                throw new PageNotFoundException();
+            }
+            $values['task_id'] = $taskId;
+        }
+
+        $id = $this->dioramaSceneModel->create($values);
         if ($id === 0) {
             $this->response->json(['error' => 'create_failed'], 500);
+            return;
+        }
+        if ($this->request->getRawValue('open_scene') === '1') {
+            $this->response->withStatusCode(303)->redirect($this->helper->url->to(
+                'SceneController',
+                'show',
+                ['plugin' => 'Diorama', 'scene_id' => $id]
+            ));
             return;
         }
         $this->response->json(['id' => $id], 201);

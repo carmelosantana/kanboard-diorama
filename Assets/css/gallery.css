@@ -1,0 +1,85 @@
+.diorama-gallery {
+    display: grid;
+    gap: var(--space-4);
+}
+
+.diorama-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.diorama-heading > :is(h2, h3, form),
+.diorama-gallery > :is(h3, p) {
+    margin: 0;
+}
+
+.diorama-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.diorama-card {
+    display: grid;
+    gap: var(--space-2);
+    align-content: start;
+    min-width: 0;
+}
+
+.diorama-card a {
+    display: grid;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+.diorama-thumbnail {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    color: var(--muted-foreground);
+}
+
+.diorama-thumbnail img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.diorama-card time {
+    color: var(--muted-foreground);
+    font-size: var(--control-font-size);
+}
+
+.diorama-task-scenes {
+    margin-block: var(--space-4);
+}
+
+.diorama-task-list {
+    margin-block: var(--space-2) 0;
+    padding-inline-start: var(--space-5);
+    overflow-wrap: anywhere;
+}
+
+.diorama-gallery .btn,
+.diorama-task-scenes .btn {
+    height: auto;
+    min-height: var(--control-height);
+    padding-block: var(--space-2);
+    white-space: normal;
+}
+
+.diorama-tab:focus-visible,
+.diorama-card a:focus-visible,
+.diorama-task-list a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}

@@ -3,6 +3,7 @@
 namespace Kanboard\Plugin\Diorama;
 
 use Kanboard\Core\Plugin\Base;
+use Kanboard\Core\Security\Role;
 use Kanboard\Plugin\Diorama\Model\RevisionModel;
 use Kanboard\Plugin\Diorama\Model\SceneModel;
 
@@ -14,10 +15,37 @@ class Plugin extends Base
         $this->container['dioramaRevisionModel'] = static fn ($container) => new RevisionModel($container);
 
         $this->route->addRoute('diorama/project/:project_id/scenes', 'SceneController', 'index', 'Diorama');
+        $this->route->addRoute('diorama/project/:project_id/gallery', 'SceneController', 'gallery', 'Diorama');
         $this->route->addRoute('diorama/project/:project_id/scenes/create', 'SceneController', 'create', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id', 'SceneController', 'show', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/save', 'SceneController', 'save', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/delete', 'SceneController', 'delete', 'Diorama');
+
+        foreach (['template:project-header:view-switcher', 'template:project:header:view-switcher'] as $hook) {
+            $this->helper->hook->attachCallable($hook, 'Diorama:project/tab', fn (array $project) => [
+                'canView' => $this->projectRole((int) $project['id']) !== '',
+            ]);
+        }
+        $this->helper->hook->attachCallable('template:task:show:before-subtasks', 'Diorama:task/scenes_box',
+            function (array $task): array {
+                $projectId = (int) $task['project_id'];
+                $role = $this->projectRole($projectId);
+
+                return [
+                    'canView' => $role !== '',
+                    'canCreate' => $role !== '' && $role !== Role::PROJECT_VIEWER,
+                    'scenes' => $role === '' ? [] : $this->dioramaSceneModel->listSummaries($projectId, (int) $task['id']),
+                ];
+            }
+        );
+        $this->hook->on('template:layout:css', ['template' => 'plugins/Diorama/Assets/css/gallery.css']);
+    }
+
+    private function projectRole(int $projectId): string
+    {
+        return $this->userSession->isAdmin()
+            ? Role::PROJECT_MANAGER
+            : $this->helper->projectRole->getProjectUserRole($projectId);
     }
 
     public function getPluginName(): string

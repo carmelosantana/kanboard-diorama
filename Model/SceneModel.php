@@ -3,6 +3,7 @@
 namespace Kanboard\Plugin\Diorama\Model;
 
 use Kanboard\Core\Base;
+use PicoDb\Table;
 
 class SceneModel extends Base
 {
@@ -36,8 +37,23 @@ class SceneModel extends Base
 
     public function getAllByProject(int $projectId): array
     {
+        return $this->projectListQuery($projectId)->findAll();
+    }
+
+    public function listSummaries(int $projectId, ?int $taskId = null): array
+    {
+        $query = $this->projectListQuery($projectId)->columns('id', 'title', 'thumbnail', 'task_id', 'updated_at');
+        if ($taskId !== null) {
+            $query->eq('task_id', $taskId);
+        }
+
+        return $query->findAll();
+    }
+
+    private function projectListQuery(int $projectId): Table
+    {
         return $this->db->table(self::TABLE)->eq('project_id', $projectId)->eq('is_removed', 0)
-            ->orderBy('updated_at', 'DESC')->orderBy('id', 'DESC')->findAll();
+            ->orderBy('updated_at', 'DESC')->orderBy('id', 'DESC');
     }
 
     public function update(int $id, array $values): bool
