@@ -3,11 +3,15 @@
 namespace Kanboard\Plugin\Diorama;
 
 use Kanboard\Core\Plugin\Base;
+use Kanboard\Plugin\Diorama\Model\RevisionModel;
+use Kanboard\Plugin\Diorama\Model\SceneModel;
 
 class Plugin extends Base
 {
     public function initialize(): void
     {
+        $this->container['dioramaSceneModel'] = static fn ($container) => new SceneModel($container);
+        $this->container['dioramaRevisionModel'] = static fn ($container) => new RevisionModel($container);
     }
 
     public function getPluginName(): string
