@@ -94,7 +94,7 @@ export function startRuntimeFrame(frameWindow, nonce, loadRuntime = loadSceneRun
 
         if (event.origin === parentOrigin && ['run', 'set-param', 'asset', 'render', 'export'].includes(message.type)) {
             // The scene runtime suppresses results from superseded runs. Asset errors are asynchronous.
-            if (message.type === 'run' || message.type === 'set-param') sceneRunId = message.runId;
+            if (message.type === 'run') sceneRunId = message.runId;
             return runtime?.handleMessage(message);
         }
     });

@@ -15,6 +15,7 @@ const strings = {
     reload: 'Reload',
     keepMine: 'Keep mine',
     previewError: 'Preview error',
+    chatPreviewUnavailable: 'Chat preview could not start.',
     chatPreviewTimeout: 'Chat preview timed out.',
     errorLine: 'Line %s: ',
     rocks: '+ Rocks',
@@ -253,6 +254,10 @@ export function startStudio() {
             refreshControls();
         },
         preview: edit => new Promise((resolve, reject) => {
+            if (!run(edit.code, edit.params)) {
+                reject(new Error(strings.chatPreviewUnavailable));
+                return;
+            }
             const timer = setTimeout(() => {
                 chatPreview = undefined;
                 activeRunId = undefined;
@@ -260,7 +265,6 @@ export function startStudio() {
                 reject(new Error(strings.chatPreviewTimeout));
             }, 30_000);
             chatPreview = {resolve, timer};
-            run(edit.code, edit.params);
         }),
         commit: edit => setCode(edit.code, {...params, ...edit.params}),
         // A restore must leave controls usable even if the frame has stopped answering.
@@ -329,6 +333,7 @@ export function startStudio() {
         submittedCode = source;
         refreshControls();
         send({type: 'run', runId: activeRunId, code: submittedCode, params: values});
+        return true;
     }
 
     live.disabled = false;
@@ -404,12 +409,13 @@ export function startStudio() {
             if (Number.isSafeInteger(id)) send({type: 'asset', id, error: 'unsupported'});
             return;
         }
-        const runResult = message.type === 'ran' || (message.type === 'error' && message.asset !== true);
-        if (runResult && (activeRunId === undefined || message.runId !== activeRunId)) return;
+        const ran = message.type === 'ran';
+        const matchesRun = activeRunId !== undefined && message.runId === activeRunId;
+        if (ran && !matchesRun) return;
         renderControls?.(message);
-        if (!runResult && message.type !== 'error') return;
+        if (!ran && message.type !== 'error') return;
 
-        if (message.type === 'ran') {
+        if (ran) {
             renderControls ??= mountRenderControls(send, scene, shell.dataset.csrf);
             defs = Array.isArray(message.paramDefs) ? message.paramDefs : [];
             log.textContent = '';
@@ -423,7 +429,7 @@ export function startStudio() {
             if (message.asset !== true) overlay.textContent = strings.previewError;
         }
         renderGutter();
-        if (!runResult) return;
+        if (message.asset === true || (chatPreview && !matchesRun)) return;
         activeRunId = undefined;
         running = false;
         if (chatPreview) {

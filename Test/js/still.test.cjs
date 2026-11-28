@@ -91,19 +91,23 @@ test('the frame loads the still module and dispatches render and export on its b
     const origin = 'https://kanboard.example';
     const nonce = 'still-test';
     const replies = [];
+    let reportAnimationError;
     const parent = {postMessage: (message, target) => replies.push({message, target})};
     let onMessage;
     const frame = {parent, addEventListener: (type, listener) => { onMessage = listener; }};
-    startRuntimeFrame(frame, nonce, async (_modules, reply) => ({
-        handleMessage(message) {
-            if (message.type === 'run') {
-                if (message.code === 'broken') reply('error', {message: 'Scene failed.'});
-                else reply('ran', {paramDefs: []});
-            } else {
-                return still.handleMessage(message);
-            }
-        },
-    }));
+    startRuntimeFrame(frame, nonce, async (_modules, reply) => {
+        reportAnimationError = () => reply('error', {message: 'Animation failed.'});
+        return {
+            handleMessage(message) {
+                if (message.type === 'run') {
+                    if (message.code === 'broken') reply('error', {message: 'Scene failed.'});
+                    else reply('ran', {paramDefs: []});
+                } else {
+                    return still.handleMessage(message);
+                }
+            },
+        };
+    });
     const send = (data, event = {}) => onMessage({source: parent, origin, data: {nonce, ...data}, ...event});
 
     await send({type: 'load-runtime'});
@@ -113,6 +117,10 @@ test('the frame loads the still module and dispatches render and export on its b
         {message: {type: 'ran', nonce, runId: 1, paramDefs: []}, target: origin},
         {message: {type: 'error', nonce, runId: 2, message: 'Scene failed.'}, target: origin},
     ]);
+    await send({type: 'set-param', name: 'height', value: 2});
+    reportAnimationError();
+    assert.deepEqual(replies.at(-1),
+        {message: {type: 'error', nonce, runId: 2, message: 'Animation failed.'}, target: origin});
     await send({type: 'render', mode: 'still', samples: 8});
     await send({type: 'export', id: 17}, {origin: 'https://other.example'});
     await send({type: 'export', id: 18});
@@ -294,6 +302,8 @@ test('Studio only accepts the chat preview result for its own run and undo resto
     assert.equal(elements.code.value, initial.code);
     assert.equal(elements.code.readOnly, true);
     assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(elements.log.textContent, 'Unrelated error');
+    assert.equal(elements.overlay.textContent, 'Preview error');
 
     receive({type: 'ran', runId: preview.runId});
     await new Promise(setImmediate);
@@ -305,7 +315,7 @@ test('Studio only accepts the chat preview result for its own run and undo resto
     assert.deepEqual(initial.params, {height: 3});
 });
 
-test('Studio reverts an unanswered chat preview at 30 seconds and ignores its late result', async t => {
+test('Studio reverts an unanswered chat preview at 30 seconds and logs its late error', async t => {
     t.mock.timers.enable({apis: ['setTimeout']});
     const {elements, posted, receive, fetch, initial, preview} = await startChatPreview(t);
     t.mock.timers.tick(29_999);
@@ -326,7 +336,9 @@ test('Studio reverts an unanswered chat preview at 30 seconds and ignores its la
     receive({type: 'error', runId: preview.runId, message: 'Late preview error'});
     await new Promise(setImmediate);
     assert.equal(elements.code.value, initial.code);
-    assert.notEqual(elements.log.textContent, 'Late preview error');
+    assert.equal(elements.log.textContent, 'Late preview error');
+    assert.equal(elements.overlay.textContent, 'Preview error');
+    assert.equal(fetch.mock.callCount(), 1);
     assert.equal(elements.undo.disabled, true);
 });
 
@@ -413,20 +425,24 @@ test('Studio attaches a PNG returned on the preview channel', async t => {
 
 });
 
-for (const failure of ['frame timeout', 'scene error']) {
+for (const failure of ['frame timeout', 'scene error', 'tagged animation error']) {
     test(`Studio recovers from a ${failure} and ignores the late PNG`, async t => {
         const {elements, exportButton, modes, posted, receive, fetch} = await studioFixture(t);
         const destinations = exportButton.previous;
         destinations.value = 'task';
         modes[1].dispatchEvent(new Event('click'));
+        const {runId} = posted.find(({message}) => message.type === 'run').message;
         t.mock.timers.enable({apis: ['setTimeout']});
         exportButton.dispatchEvent(new Event('click'));
         const {id} = posted.at(-1).message;
         assert.equal(exportButton.disabled, true);
         if (failure === 'frame timeout') t.mock.timers.tick(30_000);
         else {
-            elements.run.dispatchEvent(new Event('click'));
-            receive({type: 'error', runId: posted.at(-1).message.runId, message: 'Scene failed.'});
+            const correlation = failure === 'tagged animation error' ? {runId} : {};
+            receive({type: 'error', ...correlation, line: 1, message: 'Scene failed.'});
+            assert.equal(elements.overlay.textContent, 'Preview error');
+            assert.equal(elements.log.textContent, 'Line 1: Scene failed.');
+            assert.equal(elements.gutter.children[1].className, 'gutter-error');
         }
         await new Promise(setImmediate);
         assert.equal(exportButton.disabled, false);
