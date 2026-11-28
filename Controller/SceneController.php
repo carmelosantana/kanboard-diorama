@@ -13,6 +13,7 @@ class SceneController extends BaseController
     private const MAX_THUMBNAIL_BYTES = 256 * 1024;
     private const JSON_FIELDS = ['params', 'locks', 'camera', 'packs'];
     private const WEBP_PREFIX = 'data:image/webp;base64,';
+    private const DEFAULT_PRESET = 'random-world';
 
     public function index(): void
     {
@@ -82,14 +83,30 @@ class SceneController extends BaseController
             $values['task_id'] = $taskId;
         }
 
+        $openScene = $this->request->getRawValue('open_scene') === '1';
+        $preset = $this->request->getRawValue('preset') ?? ($openScene ? self::DEFAULT_PRESET : null);
+        if ($preset !== null) {
+            // The module exports a JSON object so PHP and the JS tests use the same scripts.
+            $source = file_get_contents(__DIR__.'/../Assets/js/lib/presets.js');
+            $presets = json_decode(substr($source, strlen('export default ')), true, flags: JSON_THROW_ON_ERROR);
+            if (! is_string($preset) || ! isset($presets[$preset])) {
+                $this->response->json(['error' => 'invalid_preset'], 400);
+                return;
+            }
+            $values['code'] = implode("\n", $presets[$preset])."\n";
+            if ($preset === self::DEFAULT_PRESET) {
+                $values['params'] = json_encode(['world seed' => random_int(0, 999)]);
+            }
+        }
+
         $id = $this->dioramaSceneModel->create($values);
         if ($id === 0) {
             $this->response->json(['error' => 'create_failed'], 500);
             return;
         }
-        if ($this->request->getRawValue('open_scene') === '1') {
+        if ($openScene) {
             $this->response->withStatusCode(303)->redirect($this->helper->url->to(
-                'SceneController',
+                'StudioController',
                 'show',
                 ['plugin' => 'Diorama', 'scene_id' => $id]
             ));
