@@ -76,7 +76,6 @@ class StudioController extends BaseController
                 'script-src' => "'nonce-$nonce' blob:",
                 'img-src' => 'blob: data:',
                 'connect-src' => "'none'",
-                'webrtc' => "'block'",
                 'style-src' => "'nonce-$nonce'",
                 'sandbox' => 'allow-scripts',
                 'frame-ancestors' => "'self'",

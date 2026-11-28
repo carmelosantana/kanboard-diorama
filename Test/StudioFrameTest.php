@@ -19,7 +19,8 @@ class StudioFrameTest extends Base
         }
         $this->assertSame("'none'", $directives['default-src']);
         $this->assertSame("'none'", $directives['connect-src']);
-        $this->assertSame("'block'", $directives['webrtc']);
+        // Chromium logs an error for the unshipped webrtc directive; boot.js removes the WebRTC globals instead.
+        $this->assertArrayNotHasKey('webrtc', $directives);
         $this->assertSame('blob: data:', $directives['img-src']);
         $this->assertMatchesRegularExpression("/^'nonce-[a-f0-9]{32}' blob:$/D", $directives['script-src']);
         [$scriptNonce] = explode(' ', $directives['script-src']);
