@@ -23,7 +23,7 @@ class Plugin extends Base
         $this->route->addRoute('diorama/scene/:scene_id/revisions', 'SceneController', 'revisions', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/restore', 'SceneController', 'restore', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/delete', 'SceneController', 'delete', 'Diorama');
-        $this->route->addRoute('diorama/scene/:scene_id/export', 'ExportController', 'attach', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id/export', 'SceneExportController', 'attach', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/chat', 'SceneChatController', 'send', 'Diorama');
         $this->hook->on('aiconnector:features', static fn (): array => [[
             'id' => SceneChatController::FEATURE,

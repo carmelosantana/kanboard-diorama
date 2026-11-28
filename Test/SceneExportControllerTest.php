@@ -4,13 +4,13 @@ use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
-use Kanboard\Plugin\Diorama\Controller\ExportController;
+use Kanboard\Plugin\Diorama\Controller\SceneExportController;
 use Kanboard\Plugin\Diorama\Controller\StudioController;
 use KanboardTests\units\Base;
 
 require_once __DIR__.'/AccessTest.php';
 
-class ExportControllerTest extends Base
+class SceneExportControllerTest extends Base
 {
     use DioramaSceneRequests;
 
@@ -40,7 +40,7 @@ class ExportControllerTest extends Base
             if ($user === 'member' && $sceneId !== null) {
                 $this->assertSame($path, $button->getAttribute('data-attach-url'));
                 $this->assertSame([
-                    'controller' => 'ExportController',
+                    'controller' => 'SceneExportController',
                     'action' => 'attach',
                     'plugin' => 'Diorama',
                 ], $this->container['route']->findRoute($path));
@@ -124,7 +124,7 @@ class ExportControllerTest extends Base
             ->setConstructorArgs([$this->container])->onlyMethods(['send'])->getMock();
         $this->container['response'] = $response;
 
-        $controller = $this->getMockBuilder(ExportController::class)
+        $controller = $this->getMockBuilder(SceneExportController::class)
             ->setConstructorArgs([$this->container])->onlyMethods(['readPng'])->getMock();
         $controller->method('readPng')->willReturn($png);
         try {

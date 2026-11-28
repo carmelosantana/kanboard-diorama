@@ -9,7 +9,7 @@ use Kanboard\Core\ObjectStorage\ObjectStorageException;
 use Kanboard\Core\Security\Role;
 use Kanboard\Core\Thumbnail;
 
-class ExportController extends BaseController
+class SceneExportController extends BaseController
 {
     private const MAX_BYTES = 40 * 1024 * 1024;
     // Limit GD's decoded allocation independently of the compressed upload size.

@@ -113,7 +113,7 @@
             <div class="still">
                 <button data-slot="button" id="export" type="button" disabled
                     <?php if ($saveUrl !== null): ?>
-                        data-attach-url="<?= $this->text->e($this->url->to('ExportController', 'attach', ['plugin' => 'Diorama', 'scene_id' => $scene['id']])) ?>"
+                        data-attach-url="<?= $this->text->e($this->url->to('SceneExportController', 'attach', ['plugin' => 'Diorama', 'scene_id' => $scene['id']])) ?>"
                     <?php endif ?>
                 ><?= t('Export PNG') ?></button>
             </div>
