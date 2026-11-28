@@ -114,9 +114,25 @@
 
     <footer data-slot="status-bar">
         <span id="st-mode"><?= t('Live') ?></span>
-        <span id="st-gpu" data-state="unknown"><?= t('GPU unknown') ?></span>
+        <span id="st-gpu" data-state="unknown" aria-live="polite">
+            <span id="st-gpu-label"><?= t('GPU unknown') ?></span>
+            <a id="st-gpu-help-link" href="#gpu-help" aria-haspopup="dialog" hidden><?= t('Software rendering: GPU acceleration is off') ?></a>
+            <span id="st-gpu-backend"></span>
+        </span>
     </footer>
 </div>
+<dialog id="gpu-help" aria-labelledby="gpu-help-title">
+    <h2 id="gpu-help-title"><?= t('Enable browser hardware acceleration') ?></h2>
+    <ul>
+        <li><?= t('Chrome and Edge: In Settings, search for “acceleration” and turn on graphics acceleration when available.') ?></li>
+        <li><?= t('Firefox: In Settings → General → Performance, clear “Use recommended performance settings” and enable hardware acceleration when available.') ?></li>
+        <li><?= t('Safari: Hardware acceleration is automatic. Check for macOS updates.') ?></li>
+    </ul>
+    <p><?= t('Restart the browser and reopen Studio.') ?></p>
+    <form method="dialog">
+        <button type="submit" data-slot="button"><?= t('Close') ?></button>
+    </form>
+</dialog>
 <script type="module" nonce="<?= $nonce ?>">
     import {startStudio} from <?= json_encode($assets.'js/studio.js', JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) ?>;
 

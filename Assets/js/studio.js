@@ -1,6 +1,7 @@
 import {createAutosave, createCodeHistory} from './lib/autosave.js';
 import {acceptMessage, startFrame} from './lib/bridge.js';
 import {createHistory, DICE_GROUPS, roll} from './lib/dice.js';
+import {classifyGpu} from './lib/gpu.js';
 import {populate, POPULATE_KINDS} from './lib/populate.js';
 import {createPngExporter, DEFAULT_STILL_TOTAL, mountExportMenu, STILL_TOTALS} from './runtime/still.js';
 
@@ -18,6 +19,10 @@ const strings = {
     palms: '+ Palms',
     orbs: '+ Orbs',
     monoliths: '+ Monoliths',
+    gpu: 'GPU: %s',
+    gpuUnknown: 'GPU unknown',
+    gpuBackend: 'Rendering backend: %s',
+    webgpuAvailable: 'WebGPU adapter available',
 };
 
 function button(label) {
@@ -103,6 +108,15 @@ export function startStudio() {
     const gutter = document.getElementById('gutter');
     const overlay = document.getElementById('overlay');
     const log = document.getElementById('log');
+    const gpuStatus = document.getElementById('st-gpu');
+    const gpuLabel = document.getElementById('st-gpu-label');
+    const gpuBackend = document.getElementById('st-gpu-backend');
+    const gpuHelpLink = document.getElementById('st-gpu-help-link');
+    const gpuHelp = document.getElementById('gpu-help');
+    gpuHelpLink.addEventListener('click', event => {
+        event.preventDefault();
+        gpuHelp.showModal();
+    });
     const scene = JSON.parse(shell.dataset.scene);
     const history = createHistory();
     let renderControls;
@@ -316,6 +330,20 @@ export function startStudio() {
         if (event.origin !== 'null') return;
         const message = acceptMessage(event, frame.contentWindow, nonce);
         if (!message) return;
+        if (message.type === 'gpu-info') {
+            const {state, name} = classifyGpu(message);
+            const software = state === 'software';
+            gpuStatus.dataset.state = state;
+            gpuLabel.textContent = state === 'gpu' ? strings.gpu.replace('%s', () => name) : strings.gpuUnknown;
+            gpuLabel.hidden = software;
+            gpuHelpLink.hidden = !software;
+            if (message.backend === 'WebGL2' || message.backend === 'WebGPU') {
+                gpuBackend.textContent = message.backend;
+                gpuStatus.title = strings.gpuBackend.replace('%s', message.backend);
+                if (message.webgpu) gpuStatus.title += ' · ' + strings.webgpuAvailable;
+            }
+            return;
+        }
         if (message.type === 'ready' && !ready) {
             ready = true;
             run();

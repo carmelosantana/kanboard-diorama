@@ -1,3 +1,25 @@
+export async function reportGpuInfo(gl, gpu, reply) {
+    const debug = gl.getExtension('WEBGL_debug_renderer_info');
+    const active = {
+        backend: 'WebGL2',
+        renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) ?? '' : '',
+        vendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) ?? '' : '',
+    };
+    reply('gpu-info', active);
+
+    let info;
+    try {
+        const adapter = await gpu?.requestAdapter();
+        info = adapter?.info;
+    } catch {
+        // WebGPU may be unavailable in the sandbox or disabled by the browser.
+    }
+    if (info) {
+        const {vendor, architecture, device, description} = info;
+        reply('gpu-info', {...active, webgpu: {vendor, architecture, device, description}});
+    }
+}
+
 async function loadSceneRuntime(modules, reply, frameWindow) {
     const urls = createModuleUrls(modules, source =>
         URL.createObjectURL(new Blob([source], {type: 'text/javascript'})),
@@ -38,6 +60,7 @@ async function loadSceneRuntime(modules, reply, frameWindow) {
     frameWindow.addEventListener('resize', resize);
     const start = performance.now();
     renderer.setAnimationLoop(time => still.render((time - start) / 1000));
+    void reportGpuInfo(renderer.getContext(), frameWindow.navigator.gpu, reply);
     return still;
 }
 
