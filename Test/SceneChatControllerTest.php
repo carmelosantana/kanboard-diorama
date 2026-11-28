@@ -110,6 +110,38 @@ class SceneChatControllerTest extends Base
         $this->assertSame(502, $this->send($registry)[0]);
     }
 
+    public function testReadsOnlyTheBoundedRequestBody(): void
+    {
+        $registry = $this->registry();
+        $provider = $this->createMock(ProviderInterface::class);
+        $provider->expects($this->never())->method('structured');
+        $registry->setProviderForTesting($provider);
+
+        $this->assertSame([413, ['error' => 'The chat request is too large.']],
+            $this->send($registry, rawBody: str_repeat('x', 4 * 1024 * 1024 + 1)));
+    }
+
+    public function testRejectsOversizedOrOverpopulatedProviderReplies(): void
+    {
+        $registry = $this->registry();
+        $this->container['configModel']->save([AiQuota::REQUESTS_PER_HOUR => 10]);
+        $this->container['memoryCache']->flush();
+        $entry = ['name' => 'height', 'value' => '1'];
+        $replacement = ['find' => 'sky({})', 'with' => 'sky({color: "blue"})'];
+        $provider = $this->createMock(ProviderInterface::class);
+        $provider->expects($this->exactly(3))->method('structured')->willReturnOnConsecutiveCalls(
+            array_replace(self::REPLY, ['reply' => str_repeat('x', 256 * 1024)]),
+            array_replace(self::REPLY, ['set' => array_fill(0, 65, $entry)]),
+            array_replace(self::REPLY, ['replace' => array_fill(0, 65, $replacement)])
+        );
+        $registry->setProviderForTesting($provider);
+
+        $invalid = [502, ['error' => 'The AI provider returned an invalid chat reply.']];
+        $this->assertSame($invalid, $this->send($registry));
+        $this->assertSame($invalid, $this->send($registry));
+        $this->assertSame($invalid, $this->send($registry));
+    }
+
     public function testRequiresPostCsrfAndSceneProjectMembership(): void
     {
         $registry = $this->registry();
@@ -161,7 +193,7 @@ class SceneChatControllerTest extends Base
 
     private function send(
         ?ProviderRegistry $registry, array $payload = [], string $user = 'member', string $method = 'POST',
-        string $csrf = 'valid', ?int $sceneId = null
+        string $csrf = 'valid', ?int $sceneId = null, ?string $rawBody = null
     ): array {
         $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
         $server = ['REQUEST_METHOD' => $method, 'HTTP_X_CSRF_TOKEN' => $csrf === 'valid'
@@ -169,14 +201,25 @@ class SceneChatControllerTest extends Base
         $request = $this->getMockBuilder(Request::class)
             ->setConstructorArgs([$this->container, $server, ['scene_id' => $sceneId ?? $this->scene], []])
             ->onlyMethods(['getBody'])->getMock();
-        $request->method('getBody')->willReturn(json_encode($payload + ['code' => 'sky({})', 'text' => 'Add fog']));
+        $request->expects($this->never())->method('getBody');
         $response = $this->getMockBuilder(Response::class)
             ->setConstructorArgs([$this->container])->onlyMethods(['send'])->getMock();
         unset($this->container['request'], $this->container['response']);
         $this->container['request'] = $request;
         $this->container['response'] = $response;
         try {
-            (new SceneChatController($this->container, $registry))->send();
+            $body = $rawBody ?? json_encode($payload + ['code' => 'sky({})', 'text' => 'Add fog']);
+            (new class($this->container, $registry, $body) extends SceneChatController {
+                public function __construct($container, ?ProviderRegistry $registry, private string $body)
+                {
+                    parent::__construct($container, $registry);
+                }
+
+                protected function readBody(): string
+                {
+                    return $this->body;
+                }
+            })->send();
         } catch (AccessForbiddenException) {
             return [403, null];
         } catch (PageNotFoundException) {

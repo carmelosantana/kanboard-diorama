@@ -17,6 +17,8 @@ class SceneChatController extends BaseController
     public const FEATURE = 'diorama.chat';
     private const MAX_CODE_BYTES = 200 * 1024;
     private const MAX_BODY_BYTES = 4 * 1024 * 1024;
+    private const MAX_REPLY_BYTES = 256 * 1024;
+    private const MAX_REPLY_EDITS = 64;
     private const STRING = ['type' => 'string'];
     private const SCHEMA = [
         'type' => 'object',
@@ -84,7 +86,7 @@ class SceneChatController extends BaseController
             return;
         }
 
-        $raw = $this->request->getBody();
+        $raw = $this->readBody();
         if (strlen($raw) > self::MAX_BODY_BYTES) {
             $this->response->json(['error' => t('The chat request is too large.')], 413);
             return;
@@ -137,6 +139,13 @@ class SceneChatController extends BaseController
         try {
             $reply = $registry->structured($messages, json_encode(self::SCHEMA, JSON_THROW_ON_ERROR), $profileId);
             if (! self::matches($reply, self::SCHEMA)) {
+                $this->response->json(['error' => t('The AI provider returned an invalid chat reply.')], 502);
+                return;
+            }
+            $encodedReply = json_encode($reply);
+            if ($encodedReply === false || strlen($encodedReply) > self::MAX_REPLY_BYTES
+                || count($reply['set']) > self::MAX_REPLY_EDITS
+                || count($reply['replace']) > self::MAX_REPLY_EDITS) {
                 $this->response->json(['error' => t('The AI provider returned an invalid chat reply.')], 502);
                 return;
             }
@@ -223,6 +232,11 @@ class SceneChatController extends BaseController
                 };
             }
         };
+    }
+
+    protected function readBody(): string
+    {
+        return file_get_contents('php://input', length: self::MAX_BODY_BYTES + 1) ?: '';
     }
 
     private static function matches(mixed $value, array $schema): bool
