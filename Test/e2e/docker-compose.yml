@@ -1,0 +1,27 @@
+# Throwaway Kanboard for the Diorama live E2E (http://localhost:8099, admin/admin).
+# Fresh named volume, made-up data only. Run from the harness (kanboard-plugins/):
+#   docker compose -f Diorama/Test/e2e/docker-compose.yml up -d
+#   docker compose -f Diorama/Test/e2e/docker-compose.yml down -v   # when done
+name: kb-e2e-diorama
+
+services:
+  kanboard:
+    image: kanboard/kanboard:latest
+    container_name: kb-e2e-diorama
+    # The host is out of docker address pools; the default bridge needs no new network.
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:8099:80"
+    entrypoint: ["/bin/bash", "/usr/local/bin/entrypoint-dev.sh"]
+    tmpfs:
+      - /var/www/app/plugins:mode=0777
+    volumes:
+      - ../../../testing/entrypoint-dev.sh:/usr/local/bin/entrypoint-dev.sh:ro
+      - ../../../testing/overlays/jsonrpc/ProcedureHandler.php:/var/www/app/libs/jsonrpc/src/JsonRPC/ProcedureHandler.php:ro
+      - kb-e2e-diorama-data:/var/www/app/data
+      - ../..:/var/www/app/plugins/Diorama:ro
+      - ../../../Harbor:/var/www/app/plugins/Harbor:ro
+      - ../../../AiConnector:/var/www/app/plugins/AiConnector:ro
+
+volumes:
+  kb-e2e-diorama-data:
