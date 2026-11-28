@@ -33,7 +33,12 @@ async function loadSceneRuntime(modules, reply, frameWindow) {
         import(urls.get('js/runtime/still.js')),
     ]);
     const renderer = new THREE.WebGLRenderer({antialias: true});
-    const runtime = createSceneRuntime({THREE, GLTFLoader, Sky, Water, renderer, reply});
+    const runtime = createSceneRuntime({
+        THREE, GLTFLoader, Sky, Water, renderer,
+        reply(type, payload) {
+            reply(type, type === 'ran' ? {...payload, look: still.look} : payload);
+        },
+    });
     const still = createStillRuntime({
         THREE, renderer, runtime, reply,
         getSun() {

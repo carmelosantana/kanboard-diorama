@@ -122,6 +122,7 @@
 
     <footer data-slot="status-bar">
         <span id="st-mode"><?= t('Live') ?></span>
+        <button data-slot="button" id="st-look" type="button" aria-pressed="true" disabled><?= t('Diorama look') ?></button>
         <span id="st-gpu" data-state="unknown" aria-live="polite">
             <span id="st-gpu-label"><?= t('GPU unknown') ?></span>
             <a id="st-gpu-help-link" href="#gpu-help" aria-haspopup="dialog" hidden><?= t('Software rendering: GPU acceleration is off') ?></a>

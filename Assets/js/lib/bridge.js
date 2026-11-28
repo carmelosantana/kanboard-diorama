@@ -15,6 +15,8 @@ export const runtimeFiles = Object.freeze({
     'js/runtime/scene.js': 'js/runtime/scene.js',
     'js/runtime/api.js': 'js/runtime/api.js',
     'js/runtime/still.js': 'js/runtime/still.js',
+    'js/runtime/look.js': 'js/runtime/look.js',
+    'js/lib/look.js': 'js/lib/look.js',
     'js/lib/noise.js': 'js/lib/noise.js',
     'js/lib/errline.js': 'js/lib/errline.js',
 });

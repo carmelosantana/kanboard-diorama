@@ -1,3 +1,5 @@
+import {createLookPass, sceneLook} from './look.js';
+
 export const STILL_TOTALS = Object.freeze([8, 32, 128]);
 export const DEFAULT_STILL_TOTAL = 32;
 const EXPORT_TIMEOUT_MS = 30_000;
@@ -15,7 +17,7 @@ const strings = {
     pngTooLarge: 'This image is too large to attach; download it instead.',
 };
 
-export function createStillRuntime({THREE, renderer, runtime, getSun, reply, random = Math.random}) {
+export function createStillRuntime({THREE, renderer, runtime, getSun, reply, random = Math.random, lookPass = createLookPass({THREE, renderer})}) {
     const {scene, camera} = runtime;
     const quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     const quadScene = new THREE.Scene();
@@ -31,6 +33,7 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
     const exports = new Set();
     let sampleTarget;
     let accumulation;
+    let resolvedLook;
     let cameraKey;
     let still = false;
     let sample = 0;
@@ -45,6 +48,7 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
 
     function reset() {
         sample = 0;
+        resolvedLook = undefined;
         if (still) progress();
     }
 
@@ -55,7 +59,6 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
             sampleTarget = new THREE.WebGLRenderTarget(width, height, options);
             accumulation = new THREE.WebGLRenderTarget(width, height, {...options, depthBuffer: false});
             mix.map = sampleTarget.texture;
-            show.map = accumulation.texture;
         } else if (sampleTarget.width !== width || sampleTarget.height !== height) {
             sampleTarget.setSize(width, height);
             accumulation.setSize(width, height);
@@ -121,8 +124,10 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
 
     return {
         camera, scene, reset,
+        get look() { return sceneLook(scene); },
         render(time) {
             if (disposed) return;
+            const look = sceneLook(scene);
             if (still) {
                 if (assetRevision !== runtime.assetRevision) {
                     assetRevision = runtime.assetRevision;
@@ -131,9 +136,16 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
                 prepare();
                 if (sceneUpdates === 0 && sample < total) refine();
                 if (sample === 0) return;
+                if (look.enabled && sample === total) {
+                    resolvedLook ??= lookPass.apply(accumulation, look, true);
+                }
                 quad.material = show;
+                show.map = resolvedLook ?? accumulation.texture;
+                show.toneMapped = !resolvedLook;
                 renderer.render(quadScene, quadCamera);
                 if (sample < total) return;
+            } else if (look.enabled) {
+                lookPass.renderLive(() => runtime.render(time), look);
             } else {
                 runtime.render(time);
             }
@@ -173,6 +185,7 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
             geometry.dispose();
             mix.dispose();
             show.dispose();
+            lookPass.dispose();
             runtime.dispose();
         },
     };

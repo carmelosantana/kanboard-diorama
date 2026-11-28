@@ -60,6 +60,12 @@
     "example": "camera({pos: [-5, 3, 8], target: [0, 0, 0], fov: 50})"
   },
   {
+    "name": "look",
+    "signature": "look(false | {focus, band, blur, saturation, contrast})",
+    "doc": "Set the tilt-shift look. It is on by default with focus 0.5, band 0.25, blur 0.6, saturation 1.15, and contrast 1.05. Use look(false) to disable it. The last call wins.",
+    "example": "look({focus: 0.4, band: 0.3})"
+  },
+  {
     "name": "fog",
     "signature": "fog({color, density})",
     "doc": "Set exponential fog for the scene.",

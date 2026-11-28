@@ -6,7 +6,7 @@ const {test} = require('node:test');
 const stillModule = import('../../Assets/js/runtime/still.js');
 const threeModule = import('../../Assets/vendor/three@0.187.0/build/three.module.js');
 
-async function fixture({compile, GLTFLoader} = {}) {
+async function fixture({compile, GLTFLoader, lookPass} = {}) {
     const {createStillRuntime} = await stillModule;
     const THREE = await threeModule;
     const camera = new THREE.PerspectiveCamera();
@@ -22,7 +22,7 @@ async function fixture({compile, GLTFLoader} = {}) {
         getDrawingBufferSize: size => size.set(800, 600),
         getRenderTarget: () => target,
         setRenderTarget: value => { target = value; },
-        render(scene, camera) { calls.push({target, scene, jitter: camera.view?.enabled, sun: sun.position.toArray()}); },
+        render(scene, camera) { calls.push({target, scene, map: scene.children[0]?.material?.map, jitter: camera.view?.enabled, sun: sun.position.toArray()}); },
         domElement: {toBlob: (callback, mime) => callback(new Blob(['png'], {type: mime}))},
     };
     const reply = (type, payload) => messages.push({type, ...payload});
@@ -34,7 +34,7 @@ async function fixture({compile, GLTFLoader} = {}) {
         dispose: () => {},
     };
     const still = createStillRuntime({
-        THREE, renderer, runtime, getSun: () => sun, random: () => 0.75,
+        THREE, renderer, runtime, getSun: () => sun, random: () => 0.75, lookPass,
         reply,
     });
     return {THREE, still, runtime, scene: runtime.scene, camera: runtime.camera, sun, calls, messages};
@@ -78,6 +78,30 @@ test('still mode uses half-float targets, jitters the scene, and exports only af
     assert.equal(result.type, 'frame-blob');
     assert.equal(result.id, 5);
     assert.equal(result.blob.type, 'image/png');
+});
+
+test('still applies Look once to the resolved image and exports the displayed result', async () => {
+    const applies = [];
+    const output = {};
+    const lookPass = {apply(...args) { applies.push(args); return output; }};
+    const {still, calls, messages} = await fixture({lookPass});
+    await still.handleMessage({type: 'render', mode: 'still', samples: 32});
+    await still.handleMessage({type: 'export', id: 3});
+    for (let i = 0; i < 31; i++) still.render();
+    assert.equal(applies.length, 0);
+    still.render();
+    assert.equal(applies.length, 1);
+    const [source, settings] = applies[0];
+    assert.equal(source.depthBuffer, false);
+    assert.equal(settings.enabled, true);
+    assert.equal(messages.at(-1).type, 'frame-blob');
+    still.render();
+    assert.equal(applies.length, 1);
+    assert.equal(calls.at(-1).map, output);
+
+    await still.handleMessage({type: 'set-param', name: 'look.focus', value: 0.2});
+    for (let i = 0; i < 32; i++) still.render();
+    assert.equal(applies.length, 2);
 });
 
 test('the frame loads the still module and dispatches render and export on its bound channel', async () => {
@@ -228,7 +252,7 @@ async function studioFixture(t, fetchResponse = async () => new Response('{"id":
     }
     const elements = Object.fromEntries(
         ['shell', 'diorama-frame', 'code', 'run', 'autorun', 'gutter', 'overlay', 'log', 'populate',
-            'st-mode', 'still-samples', 'progress', 'export'].map(id => [id, new Control()]),
+            'st-mode', 'st-look', 'params', 'still-samples', 'progress', 'export'].map(id => [id, new Control()]),
     );
     const {shell, code} = elements;
     const frame = elements['diorama-frame'];
@@ -245,7 +269,9 @@ async function studioFixture(t, fetchResponse = async () => new Response('{"id":
         elements.prompt.value = '';
         shell.dataset.scene = '{"task_id":12,"params":{"height":3}}';
     }
-    shell.querySelectorAll = () => [];
+    const rollAll = new Control();
+    rollAll.dataset.roll = '*';
+    shell.querySelectorAll = () => [rollAll];
     shell.querySelector = () => new Control();
     frame.src = 'https://kanboard.example/frame#channel';
     const posted = [];
@@ -274,8 +300,44 @@ async function studioFixture(t, fetchResponse = async () => new Response('{"id":
     receive({type: 'ready'});
     receive({type: 'ran', runId: posted.at(-1).message.runId, paramDefs});
 
-    return {elements, exportButton, modes, posted, receive, fetch};
+    return {elements, exportButton, modes, posted, receive, fetch, rollAll};
 }
+
+test('Studio exposes five Look sliders and toggles the script as one undoable edit', async t => {
+    const {elements, posted, receive, rollAll} = await studioFixture(t);
+    const control = elements['st-look'];
+    const [group] = elements.params.children;
+    const sliders = group.children.slice(1).map(label => label.children[1]);
+    assert.equal(group.children[0].textContent, 'Look');
+    assert.deepEqual(sliders.map(({name}) => name),
+        ['look.focus', 'look.band', 'look.blur', 'look.saturation', 'look.contrast']);
+    assert.equal(control.attributes['aria-pressed'], 'true');
+
+    sliders[0].value = '0.3';
+    sliders[0].dispatchEvent(new Event('change'));
+    assert.deepEqual(posted.at(-1).message.params, {'look.focus': 0.3});
+    receive({type: 'ran', runId: posted.at(-1).message.runId});
+
+    control.dispatchEvent(new Event('click'));
+    assert.equal(elements.code.value, 'box();\nlook(false);');
+    assert.equal(posted.at(-1).message.code, elements.code.value);
+    assert.equal(control.attributes['aria-pressed'], 'false');
+    assert.equal(group.disabled, true);
+    receive({type: 'ran', runId: posted.at(-1).message.runId, look: {enabled: false}});
+
+    elements.run.previous.dispatchEvent(new Event('click'));
+    assert.equal(elements.code.value, 'box();');
+    assert.equal(control.attributes['aria-pressed'], 'true');
+    assert.equal(group.disabled, false);
+    assert.deepEqual(posted.at(-1).message.params, {'look.focus': 0.3});
+
+    receive({type: 'ran', runId: posted.at(-1).message.runId, paramDefs: [
+        {name: 'height', kind: 'range', group: 'objects', min: 2, max: 2, step: 1},
+        {name: 'look.focus', kind: 'range', group: 'Look', min: 1, max: 1, step: 1},
+    ]});
+    rollAll.dispatchEvent(new Event('click'));
+    assert.deepEqual(posted.at(-1).message.params, {'look.focus': 0.3, height: 2});
+});
 
 const chatReply = {reply: 'Raised the box.', kind: 'edit', set: [{name: 'height', value: '7'}],
     replace: [{find: 'box();', with: 'box({height: 7});'}], append: '', code: ''};

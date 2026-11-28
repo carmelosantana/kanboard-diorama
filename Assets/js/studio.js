@@ -3,7 +3,9 @@ import {createAutosave, createCodeHistory} from './lib/autosave.js';
 import {acceptMessage, startFrame} from './lib/bridge.js';
 import {createHistory, DICE_GROUPS, roll} from './lib/dice.js';
 import {classifyGpu} from './lib/gpu.js';
+import {diceDefinitions, lookEnabledInCode, lookParameters, normalizeLook, toggleLookLine} from './lib/look.js';
 import {populate, POPULATE_KINDS} from './lib/populate.js';
+import {lookStrings} from './lib/strings.js';
 import {createPngExporter, DEFAULT_STILL_TOTAL, mountExportMenu, STILL_TOTALS} from './runtime/still.js';
 
 const strings = {
@@ -181,6 +183,40 @@ function mountRenderControls(send, scene, csrf) {
     };
 }
 
+function mountLookInspector(container, change) {
+    if (!container) return () => {};
+    const group = document.createElement('fieldset');
+    group.className = 'look-params';
+    const legend = document.createElement('legend');
+    legend.textContent = lookStrings.group;
+    group.append(legend);
+
+    const controls = lookParameters.map(({key, name, min, max, step}) => {
+        const label = document.createElement('label');
+        const title = document.createElement('span');
+        title.textContent = lookStrings[key];
+        const input = document.createElement('input');
+        Object.assign(input, {type: 'range', name, min, max, step});
+        const output = document.createElement('output');
+        output.setAttribute('aria-hidden', 'true');
+        input.addEventListener('input', () => { output.textContent = input.value; });
+        input.addEventListener('change', () => change(name, Number(input.value)));
+        label.append(title);
+        label.append(input);
+        label.append(output);
+        group.append(label);
+        return {key, name, input, output};
+    });
+    container.append(group);
+    return (settings, params, disabled) => {
+        group.disabled = disabled;
+        for (const {key, name, input, output} of controls) {
+            input.value = String(params[name] ?? settings[key]);
+            output.textContent = input.value;
+        }
+    };
+}
+
 export function startStudio() {
     const shell = document.getElementById('shell');
     const frame = document.getElementById('diorama-frame');
@@ -194,6 +230,7 @@ export function startStudio() {
     const overlay = document.getElementById('overlay');
     const log = document.getElementById('log');
     const gpuStatus = document.getElementById('st-gpu');
+    const lookSwitch = document.getElementById('st-look');
     const scene = JSON.parse(shell.dataset.scene);
     const history = createHistory();
     let renderControls;
@@ -207,6 +244,9 @@ export function startStudio() {
     let nextRunId = 0;
     let activeRunId;
     let submittedCode;
+    let lookCode;
+    let lookSettings;
+    let lookEnabled;
     let errorLine;
     let leaveEditor = false;
     let chatBusy = false;
@@ -364,9 +404,18 @@ export function startStudio() {
         return control;
     });
 
+    const refreshLookInspector = mountLookInspector(document.getElementById('params'), (name, value) => {
+        params = {...params, [name]: value};
+        saveChanges({params});
+        run();
+    });
+    lookSwitch?.addEventListener('click', () => setCode(toggleLookLine(code.value, lookEnabled)));
+
     const refreshChat = mountChat(document.getElementById('composer'), {
         csrf: shell.dataset.csrf,
-        read: () => ({code: code.value, defs, params, lastError: log.textContent, available: ready && !running && !chatBusy}),
+        read: () => ({
+            code: code.value, defs, params, lastError: log.textContent, available: ready && !running && !chatBusy,
+        }),
         setBusy(busy) {
             chatBusy = busy;
             code.readOnly = busy;
@@ -398,9 +447,10 @@ export function startStudio() {
         undo.disabled = chatBusy || !codeHistory.canUndo;
         if (chatUndo) chatUndo.disabled = undo.disabled;
         back.disabled = !ready || running || chatBusy || !history.canBack;
+        const rollable = diceDefinitions(defs);
         for (const control of rolls) {
             const group = control.dataset.roll;
-            control.disabled = !ready || running || chatBusy || !defs.some(def =>
+            control.disabled = !ready || running || chatBusy || !rollable.some(def =>
                 (group === '*' || def.group === group) && !locks.includes(def.group));
         }
         for (const [group, control] of lockButtons) {
@@ -410,6 +460,13 @@ export function startStudio() {
             else delete control.dataset.variant;
         }
         for (const control of populateButtons) control.disabled = !ready || running || chatBusy;
+        const settings = lookCode === code.value ? lookSettings : undefined;
+        lookEnabled = settings?.enabled ?? lookEnabledInCode(code.value);
+        if (lookSwitch) {
+            lookSwitch.disabled = !ready || chatBusy;
+            lookSwitch.setAttribute('aria-pressed', String(lookEnabled));
+        }
+        refreshLookInspector(settings?.enabled ? settings : normalizeLook(), params, !ready || chatBusy || !lookEnabled);
         refreshChat();
     }
 
@@ -487,7 +544,7 @@ export function startStudio() {
     for (const control of rolls) {
         control.addEventListener('click', () => {
             history.push(params);
-            params = roll(defs, params, {group: control.dataset.roll, locks});
+            params = roll(diceDefinitions(defs), params, {group: control.dataset.roll, locks});
             saveChanges({}, {source: 'dice'});
             run();
         });
@@ -541,7 +598,14 @@ export function startStudio() {
 
         if (ran) {
             renderControls ??= mountRenderControls(send, scene, shell.dataset.csrf);
-            defs = Array.isArray(message.paramDefs) ? message.paramDefs : [];
+            lookCode = submittedCode;
+            lookSettings = typeof message.look?.enabled === 'boolean'
+                ? normalizeLook(message.look.enabled ? message.look : false)
+                : undefined;
+            defs = Array.isArray(message.paramDefs) ? [...message.paramDefs] : [];
+            if (lookSettings?.enabled) {
+                defs.push(...lookParameters.map(def => ({...def, value: lookSettings[def.key]})));
+            }
             log.textContent = '';
             overlay.textContent = '';
             errorLine = null;

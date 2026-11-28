@@ -1,3 +1,4 @@
+import {lookParameters, normalizeLook} from '../lib/look.js';
 import {heightGrid, rng, rockJitter, valueNoise2D} from '../lib/noise.js';
 
 const noise = valueNoise2D(7);
@@ -5,7 +6,7 @@ const defaultStepCount = 200;
 
 export const API_NAMES = [
     'THREE', 'param', 'choice', 'groundAt', 'model', 'seed', 'rand', 'noise', 'animate',
-    'camera', 'fog', 'sky', 'sun', 'terrain', 'water', 'sphere', 'box', 'torus', 'rock', 'palm', 'scatter',
+    'camera', 'look', 'fog', 'sky', 'sun', 'terrain', 'water', 'sphere', 'box', 'torus', 'rock', 'palm', 'scatter',
 ];
 
 export function createApi({THREE, Sky, Water, waterNormals, loadModel, params = new Map()}) {
@@ -23,6 +24,15 @@ export function createApi({THREE, Sky, Water, waterNormals, loadModel, params = 
         fog: null,
     };
     let seed = 1;
+
+    const lookOverrides = Object.fromEntries(lookParameters
+        .filter(({name}) => typeof params.get(name) === 'number')
+        .map(({key, name}) => [key, params.get(name)]));
+
+    function look(options) {
+        group.userData.look = normalizeLook(options === false ? false : {...options, ...lookOverrides});
+    }
+    look();
 
     function add(object) {
         group.add(object);
@@ -69,7 +79,7 @@ export function createApi({THREE, Sky, Water, waterNormals, loadModel, params = 
     }
 
     const api = {
-        THREE,
+        THREE, look,
         param(name, min, max, value, options = {}) {
             const opt = typeof options === 'number' ? {step: options} : options;
             define({kind: 'range', name, min, max, value, step: opt.step ?? (max - min) / defaultStepCount, group: opt.group ?? 'misc'});

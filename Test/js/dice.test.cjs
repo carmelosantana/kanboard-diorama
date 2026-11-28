@@ -60,3 +60,11 @@ test('Back restores the exact previous snapshots in order', async () => {
     assert.equal(history.canBack, false);
     assert.equal(history.back(), undefined);
 });
+
+test('a whole-scene roll preserves Look parameters while rolling the other groups', async () => {
+    const {roll} = await dice;
+    const {diceDefinitions, lookParameters} = await import('../../Assets/js/lib/look.js');
+    const params = {mist: 0, 'look.focus': 0.35, 'look.blur': 0.15};
+    assert.deepEqual(roll(diceDefinitions([...defs, ...lookParameters]), params, {rng: () => 0.99}),
+        {...params, mist: 10, ground: 'moss', count: 30});
+});
