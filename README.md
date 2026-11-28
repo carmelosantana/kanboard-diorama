@@ -8,7 +8,7 @@ that makes it read as a miniature; `look(false)` turns it off.
 
 1. Install Harbor 2.0.0 or later. Diorama requires it.
 2. Install Diorama from ModMenu, or unzip the release into `plugins/Diorama`.
-3. Optional: install AiConnector 1.3.0 or later to add the scene chat. Diorama works fully without it.
+3. Optional: install AiConnector 1.5.0 or later to add the scene chat. Diorama works fully without it.
 
 Needs Kanboard 1.2.47 or later and PHP 8.4 or later. Scenes are stored in the `diorama_scenes` and
 `diorama_revisions` tables, which the plugin creates on first load.
