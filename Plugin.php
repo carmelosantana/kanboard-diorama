@@ -4,6 +4,7 @@ namespace Kanboard\Plugin\Diorama;
 
 use Kanboard\Core\Plugin\Base;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\Diorama\Controller\SceneChatController;
 use Kanboard\Plugin\Diorama\Model\RevisionModel;
 use Kanboard\Plugin\Diorama\Model\SceneModel;
 
@@ -21,6 +22,12 @@ class Plugin extends Base
         $this->route->addRoute('diorama/scene/:scene_id/save', 'SceneController', 'save', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/delete', 'SceneController', 'delete', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/export', 'ExportController', 'attach', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id/chat', 'SceneChatController', 'send', 'Diorama');
+        $this->hook->on('aiconnector:features', static fn (): array => [[
+            'id' => SceneChatController::FEATURE,
+            'label' => t('Diorama chat'),
+            'plugin' => 'Diorama',
+        ]]);
 
         foreach (['template:project-header:view-switcher', 'template:project:header:view-switcher'] as $hook) {
             $this->helper->hook->attachCallable($hook, 'Diorama:project/tab', fn (array $project) => [

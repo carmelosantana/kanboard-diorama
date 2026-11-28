@@ -41,7 +41,11 @@
         <?php if ($showChat): ?>
             <div class="chat" id="chat" role="tabpanel" aria-labelledby="chat-tab" hidden>
                 <div class="chat-log" id="chat-log" role="log"></div>
-                <form class="composer" id="composer" method="post">
+                <form class="composer" id="composer" method="post"
+                      <?php if ($saveUrl !== null): ?>
+                          data-chat-url="<?= $this->url->href('SceneChatController', 'send', ['plugin' => 'Diorama', 'scene_id' => $scene['id']]) ?>"
+                      <?php endif ?>>
+                    <output id="chat-status" role="status"></output>
                     <label for="prompt"><?= t('Describe a change') ?></label>
                     <textarea id="prompt" rows="2"></textarea>
                     <div class="row">
@@ -156,7 +160,7 @@
         }
     };
     const selectForLayout = () => {
-        const selected = phone.matches ? tabs[1] : tabs[0];
+        const selected = phone.matches && document.getElementById('composer')?.dataset.chatUrl ? tabs[1] : tabs[0];
         const tabHadFocus = tabs.includes(document.activeElement);
         selectTab(selected);
         if (tabHadFocus) (selected ?? tabs[0]).focus();

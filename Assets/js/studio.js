@@ -1,3 +1,4 @@
+import {mountChat} from './chat.js';
 import {createAutosave, createCodeHistory} from './lib/autosave.js';
 import {acceptMessage, startFrame} from './lib/bridge.js';
 import {createHistory, DICE_GROUPS, roll} from './lib/dice.js';
@@ -122,6 +123,8 @@ export function startStudio() {
     let submittedCode;
     let errorLine;
     let leaveEditor = false;
+    let chatBusy = false;
+    let finishChatPreview;
 
     const saveStatus = document.createElement('output');
     saveStatus.setAttribute('role', 'status');
@@ -173,11 +176,31 @@ export function startStudio() {
         void autosave?.keepMine();
     });
 
-    const codeHistory = createCodeHistory(() => code.value, value => {
-        code.value = value;
-        codeChanged();
-        run();
+    // Keep code-only undo entries for ordinary edits, and capture sliders with a chat edit.
+    let editorState = {code: code.value};
+    function readCode() {
+        if (editorState.code !== code.value) editorState = {code: code.value};
+        return editorState;
+    }
+
+    const codeHistory = createCodeHistory(readCode, state => {
+        editorState = state;
+        const applied = state.chatParams;
+        const restored = state.undoParams;
+        delete state.chatParams;
+        delete state.undoParams;
+        if (applied || restored) params = applied ?? restored;
+        code.value = state.code;
+        codeChanged(applied || restored ? {params} : {});
+        if (!applied) run();
     });
+
+    function setCode(value, chatParams) {
+        if (chatParams === undefined && value === code.value) return;
+        if (chatParams !== undefined) readCode().undoParams = params;
+        codeHistory.setCode({code: value, chatParams});
+    }
+
     const undo = button(strings.undoCode);
     const chatUndo = document.getElementById('undo');
     runButton.before(undo);
@@ -210,20 +233,38 @@ export function startStudio() {
     const populateButtons = POPULATE_KINDS.map(kind => {
         const control = button(strings[kind]);
         control.addEventListener('click', () => {
-            codeHistory.setCode(populate(code.value, kind));
+            setCode(populate(code.value, kind));
         });
         palette.append(control);
         return control;
     });
 
+    const refreshChat = mountChat(document.getElementById('composer'), {
+        csrf: shell.dataset.csrf,
+        read: () => ({code: code.value, defs, params, lastError: log.textContent, available: ready && !running && !chatBusy}),
+        setBusy(busy) {
+            chatBusy = busy;
+            code.readOnly = busy;
+            live.disabled = busy;
+            if (busy) clearTimeout(runTimer);
+            refreshControls();
+        },
+        preview: edit => new Promise(resolve => {
+            finishChatPreview = resolve;
+            run(edit.code, edit.params);
+        }),
+        commit: edit => setCode(edit.code, {...params, ...edit.params}),
+        restore: () => run(),
+    });
+
     function refreshControls() {
-        runButton.disabled = !ready || running;
-        undo.disabled = !codeHistory.canUndo;
+        runButton.disabled = !ready || running || chatBusy;
+        undo.disabled = chatBusy || !codeHistory.canUndo;
         if (chatUndo) chatUndo.disabled = undo.disabled;
-        back.disabled = !ready || running || !history.canBack;
+        back.disabled = !ready || running || chatBusy || !history.canBack;
         for (const control of rolls) {
             const group = control.dataset.roll;
-            control.disabled = !ready || running || !defs.some(def =>
+            control.disabled = !ready || running || chatBusy || !defs.some(def =>
                 (group === '*' || def.group === group) && !locks.includes(def.group));
         }
         for (const [group, control] of lockButtons) {
@@ -232,7 +273,8 @@ export function startStudio() {
             if (locked) control.dataset.variant = 'primary';
             else delete control.dataset.variant;
         }
-        for (const control of populateButtons) control.disabled = !ready || running;
+        for (const control of populateButtons) control.disabled = !ready || running || chatBusy;
+        refreshChat();
     }
 
     function renderGutter() {
@@ -251,11 +293,11 @@ export function startStudio() {
         gutter.scrollTop = code.scrollTop;
     }
 
-    function codeChanged() {
+    function codeChanged(changes = {}) {
         errorLine = null;
         renderGutter();
         refreshControls();
-        autosave?.edit({code: code.value});
+        autosave?.edit({code: code.value, ...changes});
     }
 
     function scheduleRun() {
@@ -264,7 +306,7 @@ export function startStudio() {
         if (live.checked) runTimer = setTimeout(run, 300);
     }
 
-    function run() {
+    function run(source = code.value, values = params) {
         clearTimeout(runTimer);
         if (!ready) return;
         if (running) {
@@ -273,9 +315,9 @@ export function startStudio() {
         }
         queuedRun = false;
         running = true;
-        submittedCode = code.value;
+        submittedCode = source;
         refreshControls();
-        send({type: 'run', code: submittedCode, params});
+        send({type: 'run', code: submittedCode, params: values});
     }
 
     live.disabled = false;
@@ -288,7 +330,7 @@ export function startStudio() {
     }
     code.addEventListener('input', onCodeInput);
     code.addEventListener('keydown', event => {
-        if (event.isComposing) return;
+        if (event.isComposing || chatBusy) return;
         const escaped = leaveEditor;
         leaveEditor = event.key === 'Escape';
         if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
@@ -303,7 +345,7 @@ export function startStudio() {
     });
     code.addEventListener('blur', () => { leaveEditor = false; });
 
-    runButton.addEventListener('click', run);
+    runButton.addEventListener('click', () => run());
     for (const control of rolls) {
         control.addEventListener('click', () => {
             history.push(params);
@@ -370,9 +412,14 @@ export function startStudio() {
         renderGutter();
         if (message.type === 'error' && message.asset === true) return;
         running = false;
+        const completePreview = finishChatPreview;
+        finishChatPreview = undefined;
+        completePreview?.(message.type === 'error'
+            ? (message.line > 0 ? strings.errorLine.replace('%s', message.line) + message.message : log.textContent || strings.previewError)
+            : null);
         refreshControls();
         if (queuedRun) run();
     });
     startFrame(frame, document.getElementById('diorama-status'));
-    return {setCode: codeHistory.setCode};
+    return {setCode};
 }
