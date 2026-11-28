@@ -2,15 +2,26 @@ async function loadSceneRuntime(modules, reply, frameWindow) {
     const urls = createModuleUrls(modules, source =>
         URL.createObjectURL(new Blob([source], {type: 'text/javascript'})),
     );
-    const [THREE, {GLTFLoader}, {Sky}, {Water}, {createSceneRuntime}] = await Promise.all([
+    const [THREE, {GLTFLoader}, {Sky}, {Water}, {createSceneRuntime}, {createStillRuntime}] = await Promise.all([
         import(urls.get('three')),
         import(urls.get('three/addons/loaders/GLTFLoader.js')),
         import(urls.get('three/addons/objects/Sky.js')),
         import(urls.get('three/addons/objects/Water.js')),
         import(urls.get('js/runtime/scene.js')),
+        import(urls.get('js/runtime/still.js')),
     ]);
     const renderer = new THREE.WebGLRenderer({antialias: true});
     const runtime = createSceneRuntime({THREE, GLTFLoader, Sky, Water, renderer, reply});
+    const still = createStillRuntime({
+        THREE, renderer, runtime, reply,
+        getSun() {
+            let sun;
+            runtime.scene.traverse(object => {
+                if (object.isDirectionalLight && object.castShadow) sun = object;
+            });
+            return sun;
+        },
+    });
     const {body} = frameWindow.document;
     body.style.margin = '0';
     renderer.domElement.style.display = 'block';
@@ -26,8 +37,8 @@ async function loadSceneRuntime(modules, reply, frameWindow) {
     resize();
     frameWindow.addEventListener('resize', resize);
     const start = performance.now();
-    renderer.setAnimationLoop(time => runtime.render((time - start) / 1000));
-    return runtime;
+    renderer.setAnimationLoop(time => still.render((time - start) / 1000));
+    return still;
 }
 
 export function startRuntimeFrame(frameWindow, nonce, loadRuntime = loadSceneRuntime) {
@@ -53,7 +64,7 @@ export function startRuntimeFrame(frameWindow, nonce, loadRuntime = loadSceneRun
             return;
         }
 
-        if (event.origin === parentOrigin && ['run', 'set-param', 'asset'].includes(message.type)) {
+        if (event.origin === parentOrigin && ['run', 'set-param', 'asset', 'render', 'export'].includes(message.type)) {
             return runtime?.handleMessage(message);
         }
     });

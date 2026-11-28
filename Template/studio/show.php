@@ -95,13 +95,19 @@
                     <button type="button" aria-pressed="true" data-mode="live" disabled><?= t('Live') ?></button>
                     <button type="button" aria-pressed="false" data-mode="still" disabled><?= t('Still') ?></button>
                 </div>
-                <div id="progress" role="status"></div>
+                <label for="still-samples"><?= t('Samples') ?></label>
+                <select id="still-samples" data-slot="select" disabled></select>
+                <progress id="progress" aria-label="<?= t('Still refinement') ?>" value="0" hidden></progress>
             </div>
         </section>
         <section aria-labelledby="export-heading">
             <h2 data-slot="pane-header" id="export-heading"><?= t('Export') ?></h2>
             <div class="still">
-                <button data-slot="button" id="export" type="button" disabled><?= t('Export PNG') ?></button>
+                <button data-slot="button" id="export" type="button" disabled
+                    <?php if ($saveUrl !== null): ?>
+                        data-attach-url="<?= $this->text->e($this->url->to('ExportController', 'attach', ['plugin' => 'Diorama', 'scene_id' => $scene['id']])) ?>"
+                    <?php endif ?>
+                ><?= t('Export PNG') ?></button>
             </div>
         </section>
     </aside>

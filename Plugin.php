@@ -20,6 +20,7 @@ class Plugin extends Base
         $this->route->addRoute('diorama/scene/:scene_id', 'SceneController', 'show', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/save', 'SceneController', 'save', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/delete', 'SceneController', 'delete', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id/export', 'ExportController', 'attach', 'Diorama');
 
         foreach (['template:project-header:view-switcher', 'template:project:header:view-switcher'] as $hook) {
             $this->helper->hook->attachCallable($hook, 'Diorama:project/tab', fn (array $project) => [

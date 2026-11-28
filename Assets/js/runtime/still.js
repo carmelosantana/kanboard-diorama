@@ -1,4 +1,5 @@
 export const STILL_TOTALS = Object.freeze([8, 32, 128]);
+export const DEFAULT_STILL_TOTAL = 32;
 
 const strings = {
     download: 'Download',
@@ -29,7 +30,7 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
     let cameraKey;
     let still = false;
     let sample = 0;
-    let total = 32;
+    let total = DEFAULT_STILL_TOTAL;
     let sceneUpdates = 0;
     let disposed = false;
 
@@ -229,8 +230,9 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
     };
 }
 
-export function mountExportMenu(button, exporter) {
+export function mountExportMenu(button, exporter, setBusy) {
     const select = document.createElement('select');
+    select.dataset.slot = 'select';
     select.setAttribute('aria-label', strings.exportDestination);
     for (const destination of exporter.destinations) {
         const option = document.createElement('option');
@@ -246,6 +248,7 @@ export function mountExportMenu(button, exporter) {
     button.addEventListener('click', async () => {
         const destination = select.value;
         button.disabled = select.disabled = true;
+        setBusy(true);
         status.textContent = strings.exporting;
         try {
             await exporter.request(destination);
@@ -254,6 +257,7 @@ export function mountExportMenu(button, exporter) {
             status.textContent = strings.exportFailed;
         } finally {
             button.disabled = select.disabled = false;
+            setBusy(false);
             button.focus();
         }
     });

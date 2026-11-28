@@ -5,6 +5,7 @@ use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Http\Request;
 use Kanboard\Core\Http\Response;
 use Kanboard\Plugin\Diorama\Controller\ExportController;
+use Kanboard\Plugin\Diorama\Controller\StudioController;
 use KanboardTests\units\Base;
 
 require_once __DIR__.'/AccessTest.php';
@@ -14,6 +15,40 @@ class ExportControllerTest extends Base
     use DioramaSceneRequests;
 
     private const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQImWNgYGAAAAAEAAGjChXjAAAAAElFTkSuQmCC';
+
+    public function testStudioExposesTheRegisteredAttachmentRouteOnlyForEditableScenes(): void
+    {
+        $path = '/diorama/scene/'.$this->scene.'/export';
+        foreach ([['member', $this->scene], ['viewer', $this->scene], ['member', null]] as [$user, $sceneId]) {
+            $_SESSION['user'] = $this->container['userModel']->getById($this->users[$user]);
+            $this->container['request'] = new Request(
+                $this->container,
+                ['REQUEST_METHOD' => 'GET', 'PHP_SELF' => '/index.php'],
+                ['scene_id' => $sceneId]
+            );
+            $response = $this->getMockBuilder(Response::class)
+                ->setConstructorArgs([$this->container])->onlyMethods(['send'])->getMock();
+            $this->container['response'] = $response;
+
+            (new StudioController($this->container))->show();
+
+            $html = (new ReflectionProperty(Response::class, 'httpBody'))->getValue($response);
+            $page = \Dom\HTMLDocument::createFromString($html);
+            $button = $page->getElementById('export');
+            $this->assertNotNull($button);
+            $this->assertNotNull($page->querySelector('select#still-samples'));
+            if ($user === 'member' && $sceneId !== null) {
+                $this->assertSame($path, $button->getAttribute('data-attach-url'));
+                $this->assertSame([
+                    'controller' => 'ExportController',
+                    'action' => 'attach',
+                    'plugin' => 'Diorama',
+                ], $this->container['route']->findRoute($path));
+            } else {
+                $this->assertFalse($button->hasAttribute('data-attach-url'));
+            }
+        }
+    }
 
     public function testMemberAttachesPngToTaskOrProjectAndReceivesFileId(): void
     {

@@ -2,6 +2,7 @@ import {createAutosave, createCodeHistory} from './lib/autosave.js';
 import {acceptMessage, startFrame} from './lib/bridge.js';
 import {createHistory, DICE_GROUPS, roll} from './lib/dice.js';
 import {populate, POPULATE_KINDS} from './lib/populate.js';
+import {createPngExporter, DEFAULT_STILL_TOTAL, mountExportMenu, STILL_TOTALS} from './runtime/still.js';
 
 const strings = {
     back: 'Back',
@@ -27,10 +28,75 @@ function button(label) {
     return control;
 }
 
+function mountRenderControls(send, scene, csrf) {
+    const modeButtons = [...document.querySelectorAll('#mode [data-mode]')];
+    const modeStatus = document.getElementById('st-mode');
+    const samples = document.getElementById('still-samples');
+    const progress = document.getElementById('progress');
+    const exportButton = document.getElementById('export');
+    const exporter = createPngExporter({
+        send,
+        attachUrl: exportButton.dataset.attachUrl,
+        taskId: Number(scene?.task_id),
+        csrf,
+    });
+    let mode = 'live';
+    let exporting = false;
+
+    for (const total of STILL_TOTALS) {
+        const option = document.createElement('option');
+        option.value = String(total);
+        option.textContent = String(total);
+        samples.append(option);
+    }
+    samples.value = String(DEFAULT_STILL_TOTAL);
+
+    function refreshRenderControls() {
+        for (const control of modeButtons) {
+            control.disabled = exporting;
+            control.setAttribute('aria-pressed', String(control.dataset.mode === mode));
+        }
+        samples.disabled = exporting || mode !== 'still';
+        progress.hidden = mode !== 'still';
+    }
+
+    function updateRenderMode() {
+        progress.max = Number(samples.value);
+        progress.value = 0;
+        refreshRenderControls();
+        send({type: 'render', mode, samples: Number(samples.value)});
+    }
+
+    for (const control of modeButtons) {
+        control.addEventListener('click', () => {
+            if (mode === control.dataset.mode) return;
+            mode = control.dataset.mode;
+            modeStatus.textContent = control.textContent;
+            updateRenderMode();
+        });
+    }
+    samples.addEventListener('change', updateRenderMode);
+    mountExportMenu(exportButton, exporter, busy => {
+        exporting = busy;
+        refreshRenderControls();
+    });
+    refreshRenderControls();
+
+    return message => {
+        if (message.type === 'frame-blob') exporter.receive(message);
+        if (message.type !== 'progress' || mode !== 'still') return;
+        const {sample, total} = message;
+        if (total === Number(samples.value) && Number.isInteger(sample) && sample >= 0 && sample <= total) {
+            progress.value = sample;
+        }
+    };
+}
+
 export function startStudio() {
     const shell = document.getElementById('shell');
     const frame = document.getElementById('diorama-frame');
     const nonce = new URL(frame.src).hash.slice(1);
+    const send = message => frame.contentWindow.postMessage({...message, nonce}, '*');
     const code = document.getElementById('code');
     const runButton = document.getElementById('run');
     const live = document.getElementById('autorun');
@@ -39,6 +105,7 @@ export function startStudio() {
     const log = document.getElementById('log');
     const scene = JSON.parse(shell.dataset.scene);
     const history = createHistory();
+    let renderControls;
     let params = scene?.params ?? {};
     let locks = Array.isArray(scene?.locks) ? scene.locks : [];
     let defs = [];
@@ -202,7 +269,7 @@ export function startStudio() {
         running = true;
         submittedCode = code.value;
         refreshControls();
-        frame.contentWindow.postMessage({type: 'run', nonce, code: submittedCode, params}, '*');
+        send({type: 'run', code: submittedCode, params});
     }
 
     live.disabled = false;
@@ -248,14 +315,18 @@ export function startStudio() {
     window.addEventListener('message', event => {
         if (event.origin !== 'null') return;
         const message = acceptMessage(event, frame.contentWindow, nonce);
-        if (message?.type === 'ready' && !ready) {
+        if (!message) return;
+        if (message.type === 'ready' && !ready) {
             ready = true;
             run();
             return;
         }
-        if (!ready || (message?.type !== 'ran' && message?.type !== 'error')) return;
+        if (!ready) return;
+        renderControls?.(message);
+        if (message.type !== 'ran' && message.type !== 'error') return;
 
         if (message.type === 'ran') {
+            renderControls ??= mountRenderControls(send, scene, shell.dataset.csrf);
             defs = Array.isArray(message.paramDefs) ? message.paramDefs : [];
             log.textContent = '';
             overlay.textContent = '';

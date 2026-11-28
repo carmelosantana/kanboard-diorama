@@ -14,6 +14,7 @@ export const runtimeFiles = Object.freeze({
     'three/addons/utils/SkeletonUtils.js': threeVendor + 'addons/utils/SkeletonUtils.js',
     'js/runtime/scene.js': 'js/runtime/scene.js',
     'js/runtime/api.js': 'js/runtime/api.js',
+    'js/runtime/still.js': 'js/runtime/still.js',
     'js/lib/noise.js': 'js/lib/noise.js',
     'js/lib/errline.js': 'js/lib/errline.js',
 });

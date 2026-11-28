@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {resolve} = require('node:path');
 const {test} = require('node:test');
 
 const stillModule = import('../../Assets/js/runtime/still.js');
@@ -73,6 +75,119 @@ test('still mode uses half-float targets, jitters the scene, and exports only af
     assert.equal(result.type, 'frame-blob');
     assert.equal(result.id, 5);
     assert.equal(result.blob.type, 'image/png');
+});
+
+test('the frame loads the still module and dispatches render and export on its bound channel', async () => {
+    const source = ['lib/bridge.js', 'lib/module-urls.js', 'runtime/boot.js']
+        .map(file => readFileSync(resolve(__dirname, '../../Assets/js', file), 'utf8'))
+        .join('\n');
+    const {runtimeFiles, startRuntimeFrame} = await import('data:text/javascript,' + encodeURIComponent(source));
+    assert.equal(runtimeFiles['js/runtime/still.js'], 'js/runtime/still.js');
+
+    const {still, messages} = await fixture();
+    const origin = 'https://kanboard.example';
+    const nonce = 'still-test';
+    const parent = {postMessage() {}};
+    let onMessage;
+    const frame = {parent, addEventListener: (type, listener) => { onMessage = listener; }};
+    startRuntimeFrame(frame, nonce, async () => still);
+    const send = (data, event = {}) => onMessage({source: parent, origin, data: {nonce, ...data}, ...event});
+
+    await send({type: 'load-runtime'});
+    await send({type: 'render', mode: 'still', samples: 8});
+    await send({type: 'export', id: 17}, {origin: 'https://other.example'});
+    await send({type: 'export', id: 18});
+    for (let i = 0; i < 7; i++) still.render();
+    assert.deepEqual(messages.at(-1), {type: 'progress', sample: 7, total: 8});
+    assert.equal(messages.some(({type}) => type === 'frame-blob'), false);
+    still.render();
+    assert.deepEqual(messages.filter(({type}) => type === 'frame-blob').map(({id}) => id), [18]);
+});
+
+test('Studio sends the selected still tier and attaches only a PNG returned on the preview channel', async t => {
+    const {startStudio} = await import('../../Assets/js/studio.js');
+    class Control extends EventTarget {
+        dataset = {};
+        children = [];
+        attributes = {};
+        append(child) { this.children.push(child); }
+        setAttribute(name, value) { this.attributes[name] = value; }
+        before(control) { this.previous = control; }
+        after(control) { this.next = control; }
+        focus() { this.focused = true; }
+    }
+    const elements = Object.fromEntries(
+        ['shell', 'diorama-frame', 'code', 'run', 'autorun', 'gutter', 'overlay', 'log', 'populate',
+            'st-mode', 'still-samples', 'progress', 'export'].map(id => [id, new Control()]),
+    );
+    const {shell, code, progress} = elements;
+    const frame = elements['diorama-frame'];
+    const samples = elements['still-samples'];
+    const exportButton = elements.export;
+    const modes = ['live', 'still'].map(mode => Object.assign(new Control(), {dataset: {mode}, textContent: mode}));
+    shell.dataset = {scene: '{"task_id":12}', csrf: 'token'};
+    shell.querySelectorAll = () => [];
+    shell.querySelector = () => new Control();
+    frame.src = 'https://kanboard.example/frame#channel';
+    const posted = [];
+    frame.contentWindow = {postMessage: (message, target) => posted.push({message, target})};
+    code.value = 'box();';
+    exportButton.dataset.attachUrl = '/diorama/scene/3/export';
+    const document = {
+        baseURI: 'https://kanboard.example/diorama/scene/3',
+        getElementById: id => elements[id],
+        querySelectorAll: () => modes,
+        createElement: () => new Control(),
+    };
+    const window = new EventTarget();
+    t.mock.method(globalThis, 'fetch', async () => ({ok: true, json: async () => ({id: 7})}));
+    Object.assign(globalThis, {document, window});
+    t.after(() => {
+        delete globalThis.document;
+        delete globalThis.window;
+    });
+
+    const receive = (message, origin = 'null') => window.dispatchEvent(Object.assign(new Event('message'), {
+        source: frame.contentWindow, origin, data: {nonce: 'channel', ...message},
+    }));
+    startStudio();
+    receive({type: 'ready'});
+    receive({type: 'ran'});
+    assert.deepEqual(samples.children.map(({value}) => value), ['8', '32', '128']);
+    assert.equal(samples.value, '32');
+    assert.equal(samples.disabled, true);
+    modes[1].dispatchEvent(new Event('click'));
+    samples.value = '8';
+    samples.dispatchEvent(new Event('change'));
+    assert.deepEqual(posted.at(-1), {
+        message: {type: 'render', mode: 'still', samples: 8, nonce: 'channel'}, target: '*',
+    });
+    assert.equal(modes[1].attributes['aria-pressed'], 'true');
+    receive({type: 'progress', sample: 7, total: 8});
+    assert.equal(progress.value, 7);
+
+    const destinations = exportButton.previous;
+    assert.deepEqual(destinations.children.map(({value}) => value), ['download', 'task', 'project']);
+    destinations.value = 'task';
+    exportButton.dispatchEvent(new Event('click'));
+    const request = posted.at(-1).message;
+    assert.equal(request.type, 'export');
+    assert.equal(modes[0].disabled, true);
+    const blob = new Blob(['test'], {type: 'image/png'});
+    receive({type: 'frame-blob', id: request.id, blob}, 'https://other.example');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(fetch.mock.callCount(), 0);
+
+    receive({type: 'progress', sample: 8, total: 8});
+    receive({type: 'frame-blob', id: request.id, blob});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(progress.value, 8);
+    assert.equal(fetch.mock.callCount(), 1);
+    const [url, options] = fetch.mock.calls[0].arguments;
+    assert.equal(url.href, 'https://kanboard.example/diorama/scene/3/export?task_id=12');
+    assert.equal(options.body, blob);
+    assert.equal(exportButton.focused, true);
+    assert.equal(modes[0].disabled, false);
 });
 
 test('export dispatch uses the matching frame blob for the selected destination', async () => {
