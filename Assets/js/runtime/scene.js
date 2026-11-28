@@ -6,6 +6,7 @@ const strings = {
     assetUnavailable: 'Model asset is unavailable.',
     modelUrlRequired: 'model() requires an asset URL.',
 };
+const ASSET_TIMEOUT_MS = 20_000;
 
 export function sceneSource(code) {
     // Keep three wrapper lines before the scene source for errline().
@@ -98,16 +99,18 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
     function requestAsset(url) {
         const id = ++assetId;
         return new Promise((resolve, reject) => {
-            pendingAssets.set(id, {resolve, reject});
+            const timeout = setTimeout(() => receiveAsset({id}), ASSET_TIMEOUT_MS);
+            pendingAssets.set(id, {resolve, reject, timeout});
             reply('need-asset', {id, url});
         });
     }
 
-    function receiveAsset({id, bytes}) {
+    function receiveAsset({id, bytes, error}) {
         const pending = pendingAssets.get(id);
         if (!pending) return;
         pendingAssets.delete(id);
-        if (bytes instanceof ArrayBuffer && bytes.byteLength > 0) pending.resolve(bytes);
+        clearTimeout(pending.timeout);
+        if (error === undefined && bytes instanceof ArrayBuffer && bytes.byteLength > 0) pending.resolve(bytes);
         else pending.reject(new Error(strings.assetUnavailable));
     }
 
@@ -162,7 +165,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
         }
     }
 
-    function attachModel(build, {url, atlas, shadow}, group) {
+    function attachModel(build, {url, atlas, shadow}, group, line) {
         build.pendingModels++;
         const key = JSON.stringify([url, atlas]);
         if (!models.has(key)) {
@@ -182,7 +185,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
             group.add(model);
             assetRevision++;
         }).catch(error => {
-            if (current === build) reportError(error);
+            if (current === build) reply('error', {line, message: String(error?.message ?? error), asset: true});
         }).finally(() => {
             build.pendingModels--;
         });
@@ -227,7 +230,8 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
                 loadModel(options, group) {
                     const {url, atlas, shadow} = options;
                     if (typeof url !== 'string' || !url) throw new Error(strings.modelUrlRequired);
-                    const load = () => attachModel(build, {url, atlas, shadow}, group);
+                    const line = errline(new Error().stack, build.sourceUrl);
+                    const load = () => attachModel(build, {url, atlas, shadow}, group, line);
                     if (build === current) load();
                     else queued.push(load);
                 },
@@ -303,8 +307,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
         const modelResources = new Set(atlases);
         for (const model of loadedModels) collectResources(model, modelResources, true);
         for (const resource of modelResources) resource.dispose();
-        for (const {reject} of pendingAssets.values()) reject(new Error(strings.assetUnavailable));
-        pendingAssets.clear();
+        for (const id of pendingAssets.keys()) receiveAsset({id});
         loadedModels.clear();
         atlases.clear();
         models.clear();

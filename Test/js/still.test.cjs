@@ -37,7 +37,7 @@ async function fixture({compile, GLTFLoader} = {}) {
         THREE, renderer, runtime, getSun: () => sun, random: () => 0.75,
         reply,
     });
-    return {THREE, still, scene: runtime.scene, camera: runtime.camera, sun, calls, messages};
+    return {THREE, still, runtime, scene: runtime.scene, camera: runtime.camera, sun, calls, messages};
 }
 
 test('still mode reports each supported sample total and restarts after a parameter or camera edit', async () => {
@@ -161,6 +161,34 @@ test('a model arriving mid-refinement resets samples and export waits for every 
     assert.deepEqual(blobs().map(({id}) => id), [5]);
 });
 
+for (const failure of ['reply', 'timeout']) {
+    test(`a model asset ${failure} failure shows the source line and allows still export`, async t => {
+        t.mock.timers.enable({apis: ['setTimeout']});
+        const url = 'blob:scene';
+        const program = new Function('api', '\napi.model({url: "tree.glb"});\n//# sourceURL=' + url);
+        const {still, runtime, messages} = await fixture({compile: async () => ({url, program})});
+        await still.handleMessage({type: 'run', code: 'models'});
+        const {id} = messages.find(({type}) => type === 'need-asset');
+        await still.handleMessage({type: 'render', mode: 'still', samples: 8});
+        await still.handleMessage({type: 'export', id: 5});
+        assert.equal(runtime.hasPendingAssets, true);
+        if (failure === 'reply') {
+            await still.handleMessage({type: 'asset', id, error: 'unavailable', bytes: new ArrayBuffer(12)});
+        } else {
+            t.mock.timers.tick(19_999);
+            assert.equal(runtime.hasPendingAssets, true);
+            t.mock.timers.tick(1);
+        }
+        await new Promise(setImmediate);
+        assert.equal(runtime.hasPendingAssets, false);
+        assert.deepEqual(messages.find(({type}) => type === 'error'), {
+            type: 'error', line: 1, message: 'Model asset is unavailable.', asset: true,
+        });
+        for (let i = 0; i < 8; i++) still.render();
+        assert.equal(messages.at(-1).type, 'frame-blob');
+    });
+}
+
 test('Studio sends the selected still tier and attaches only a PNG returned on the preview channel', async t => {
     const {startStudio} = await import('../../Assets/js/studio.js');
     class Control extends EventTarget {
@@ -168,6 +196,7 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
         children = [];
         attributes = {};
         append(child) { this.children.push(child); }
+        replaceChildren(...children) { this.children = children; }
         setAttribute(name, value) { this.attributes[name] = value; }
         before(control) { this.previous = control; }
         after(control) { this.next = control; }
@@ -187,7 +216,8 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     shell.querySelector = () => new Control();
     frame.src = 'https://kanboard.example/frame#channel';
     const posted = [];
-    frame.contentWindow = {postMessage: (message, target) => posted.push({message, target})};
+    frame.contentWindow = {postMessage: (message, target, ...transfer) =>
+        posted.push({message, target, ...(transfer.length ? {transfer: transfer[0]} : {})})};
     code.value = 'box();';
     exportButton.dataset.attachUrl = '/diorama/scene/3/export';
     const document = {
@@ -197,7 +227,22 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
         createElement: () => new Control(),
     };
     const window = new EventTarget();
-    t.mock.method(globalThis, 'fetch', async () => ({ok: true, json: async () => ({id: 7})}));
+    window.location = new URL(document.baseURI);
+    t.mock.method(globalThis, 'fetch', async url => {
+        if (new URL(url).pathname.endsWith('/export')) return {ok: true, json: async () => ({id: 7})};
+        if (new URL(url).pathname.endsWith('/http-error.glb')) return new Response(null, {status: 404});
+        if (new URL(url).pathname.endsWith('/oversized.glb')) {
+            const body = new ReadableStream({
+                start(controller) {
+                    controller.enqueue(new Uint8Array(20 * 1024 * 1024));
+                    controller.enqueue(Uint8Array.of(1));
+                    controller.close();
+                },
+            });
+            return new Response(body);
+        }
+        return new Response(Uint8Array.of(1, 2, 3));
+    });
     Object.assign(globalThis, {document, window});
     t.after(() => {
         delete globalThis.document;
@@ -210,6 +255,34 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     startStudio();
     receive({type: 'ready'});
     receive({type: 'ran'});
+
+    receive({type: 'need-asset', id: 1, url: '/models/tree.glb'});
+    await new Promise(setImmediate);
+    assert.equal(fetch.mock.callCount(), 1);
+    const [modelUrl, modelOptions] = fetch.mock.calls[0].arguments;
+    assert.equal(String(modelUrl), 'https://kanboard.example/models/tree.glb');
+    assert.equal(modelOptions.credentials, 'same-origin');
+    assert.equal(modelOptions.redirect, 'error');
+    const asset = posted.at(-1);
+    assert.equal(asset.target, '*');
+    assert.equal(asset.message.type, 'asset');
+    assert.equal(asset.message.id, 1);
+    assert.equal(asset.message.nonce, 'channel');
+    assert.deepEqual(new Uint8Array(asset.message.bytes), Uint8Array.of(1, 2, 3));
+    assert.equal(asset.transfer[0], asset.message.bytes);
+
+    receive({type: 'need-asset', id: 2, url: 'https://other.example/model.glb'});
+    await new Promise(setImmediate);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.deepEqual(posted.at(-1).message, {type: 'asset', id: 2, error: 'Model asset is unavailable.', nonce: 'channel'});
+    for (const [id, url] of [[3, '/models/http-error.glb'], [4, '/models/oversized.glb']]) {
+        receive({type: 'need-asset', id, url});
+        await new Promise(setImmediate);
+        assert.deepEqual(posted.at(-1).message, {type: 'asset', id, error: 'Model asset is unavailable.', nonce: 'channel'});
+    }
+    assert.equal(fetch.mock.callCount(), 3);
+    fetch.mock.resetCalls();
+
     assert.deepEqual(samples.children.map(({value}) => value), ['8', '32', '128']);
     assert.equal(samples.value, '32');
     assert.equal(samples.disabled, true);
@@ -235,6 +308,8 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(fetch.mock.callCount(), 0);
 
+    receive({type: 'error', line: 1, message: 'Model asset is unavailable.', asset: true});
+    assert.equal(elements.log.textContent, 'Line 1: Model asset is unavailable.');
     receive({type: 'progress', sample: 8, total: 8});
     receive({type: 'frame-blob', id: request.id, blob});
     await new Promise(resolve => setImmediate(resolve));
@@ -249,7 +324,7 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     t.mock.timers.enable({apis: ['setTimeout']});
     for (const finish of [
         () => t.mock.timers.tick(30_000),
-        () => receive({type: 'error', message: 'Model asset is unavailable.'}),
+        () => receive({type: 'error', message: 'Scene failed.'}),
     ]) {
         exportButton.dispatchEvent(new Event('click'));
         const {id} = posted.at(-1).message;
@@ -265,6 +340,48 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
         await new Promise(setImmediate);
         assert.equal(fetch.mock.callCount(), 1);
     }
+
+    fetch.mock.mockImplementation(async (url, {signal}) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {once: true});
+    }));
+    exportButton.dispatchEvent(new Event('click'));
+    receive({type: 'frame-blob', id: posted.at(-1).message.id, blob});
+    await new Promise(setImmediate);
+    t.mock.timers.tick(119_999);
+    await new Promise(setImmediate);
+    assert.equal(exportButton.disabled, true);
+    t.mock.timers.tick(1);
+    await new Promise(setImmediate);
+    assert.equal(exportButton.disabled, false);
+    assert.equal(exportButton.next.textContent, 'Could not upload the PNG.');
+});
+
+test('export timeout restarts on refinement progress and expires after 30 seconds of silence', async t => {
+    const {createPngExporter} = await stillModule;
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const download = t.mock.fn();
+    const send = t.mock.fn();
+    const exporter = createPngExporter({send, download});
+    const blob = new Blob(['png'], {type: 'image/png'});
+    const result = exporter.request('download');
+    const {id} = send.mock.calls[0].arguments[0];
+    for (let sample = 1; sample <= 4; sample++) {
+        t.mock.timers.tick(20_000);
+        exporter.receive({type: 'progress', sample, total: 128});
+    }
+    t.mock.timers.tick(10_000);
+    exporter.receive({type: 'frame-blob', id, blob});
+    await result;
+    assert.deepEqual(download.mock.calls[0].arguments, [blob]);
+
+    const silent = assert.rejects(exporter.request('download'), {message: 'Could not export the PNG.'});
+    t.mock.timers.tick(20_000);
+    exporter.receive({type: 'progress', sample: 1, total: 128});
+    t.mock.timers.tick(29_999);
+    await new Promise(setImmediate);
+    assert.equal(download.mock.callCount(), 1);
+    t.mock.timers.tick(1);
+    await silent;
 });
 
 test('export dispatch uses the matching frame blob for the selected destination', async () => {

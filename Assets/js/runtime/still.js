@@ -1,6 +1,7 @@
 export const STILL_TOTALS = Object.freeze([8, 32, 128]);
 export const DEFAULT_STILL_TOTAL = 32;
 const EXPORT_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 
 const strings = {
     download: 'Download',
@@ -10,6 +11,7 @@ const strings = {
     exporting: 'Preparing PNG…',
     attached: 'PNG attached.',
     exportFailed: 'Could not export the PNG.',
+    uploadFailed: 'Could not upload the PNG.',
 };
 
 export function createStillRuntime({THREE, renderer, runtime, getSun, reply, random = Math.random}) {
@@ -193,20 +195,28 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
     const pending = new Map();
     let nextId = 0;
 
-    async function attach(destination, blob, signal) {
+    async function attach(destination, blob) {
         const url = new URL(attachUrl, globalThis.document?.baseURI);
         url.searchParams.delete('task_id');
         if (destination === 'task') url.searchParams.set('task_id', taskId);
-        const response = await fetch(url, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {'X-CSRF-Token': csrf},
-            body: blob,
-            signal,
-        });
-        if (!response.ok) throw new Error(strings.exportFailed);
-        const {id} = await response.json();
-        return id;
+        const upload = new AbortController();
+        const timeout = setTimeout(() => upload.abort(), UPLOAD_TIMEOUT_MS);
+        try {
+            const response = await fetch(url, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {'X-CSRF-Token': csrf},
+                body: blob,
+                signal: upload.signal,
+            });
+            if (!response.ok) throw new Error();
+            const {id} = await response.json();
+            return id;
+        } catch {
+            throw new Error(strings.uploadFailed);
+        } finally {
+            clearTimeout(timeout);
+        }
     }
 
     return {
@@ -214,35 +224,40 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
         async request(destination) {
             if (!destinations.includes(destination)) throw new Error(strings.exportFailed);
             const id = ++nextId;
-            const upload = new AbortController();
             let timeout;
+            let blob;
             try {
-                const blob = await new Promise((resolve, reject) => {
-                    pending.set(id, {resolve, reject});
-                    timeout = setTimeout(() => {
-                        reject(new Error(strings.exportFailed));
-                        upload.abort();
-                    }, EXPORT_TIMEOUT_MS);
+                blob = await new Promise((resolve, reject) => {
+                    const fail = () => reject(new Error(strings.exportFailed));
+                    const refresh = () => {
+                        clearTimeout(timeout);
+                        timeout = setTimeout(fail, EXPORT_TIMEOUT_MS);
+                    };
+                    pending.set(id, {resolve, fail, refresh});
+                    refresh();
                     send({type: 'export', id});
                 });
-                pending.delete(id);
-                if (!(blob instanceof Blob) || blob.type !== 'image/png' || blob.size === 0) {
-                    throw new Error(strings.exportFailed);
-                }
-                if (destination === 'download') {
-                    download(blob);
-                    return;
-                }
-                return await attach(destination, blob, upload.signal);
             } finally {
                 clearTimeout(timeout);
                 pending.delete(id);
             }
+            if (!(blob instanceof Blob) || blob.type !== 'image/png' || blob.size === 0) {
+                throw new Error(strings.exportFailed);
+            }
+            if (destination === 'download') {
+                download(blob);
+                return;
+            }
+            return attach(destination, blob);
         },
         receive(message) {
             if (message.type === 'frame-blob') pending.get(message.id)?.resolve(message.blob);
-            if (message.type === 'error') {
-                for (const {reject} of pending.values()) reject(new Error(strings.exportFailed));
+            if (message.type === 'progress' && STILL_TOTALS.includes(message.total)
+                && Number.isInteger(message.sample) && message.sample >= 0 && message.sample <= message.total) {
+                for (const {refresh} of pending.values()) refresh();
+            }
+            if (message.type === 'error' && message.asset !== true) {
+                for (const {fail} of pending.values()) fail();
             }
         },
     };
@@ -271,8 +286,8 @@ export function mountExportMenu(button, exporter, setBusy) {
         try {
             await exporter.request(destination);
             status.textContent = destination === 'download' ? '' : strings.attached;
-        } catch {
-            status.textContent = strings.exportFailed;
+        } catch (error) {
+            status.textContent = error?.message === strings.uploadFailed ? strings.uploadFailed : strings.exportFailed;
         } finally {
             button.disabled = select.disabled = false;
             setBusy(false);

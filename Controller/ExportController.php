@@ -66,6 +66,7 @@ class ExportController extends BaseController
             return;
         }
         $memoryLimit = ini_parse_quantity(ini_get('memory_limit'));
+        // GD truecolor uses four bytes per pixel. Allow one more byte per pixel for resize headroom.
         if ($image[0] > intdiv(self::MAX_PIXELS, $image[1])
             || ($memoryLimit !== -1 && memory_get_usage() + $image[0] * $image[1] * 5 > $memoryLimit)) {
             $this->response->json(['error' => 'png_too_large'], 413);

@@ -4,6 +4,8 @@ import {createHistory, DICE_GROUPS, roll} from './lib/dice.js';
 import {populate, POPULATE_KINDS} from './lib/populate.js';
 import {createPngExporter, DEFAULT_STILL_TOTAL, mountExportMenu, STILL_TOTALS} from './runtime/still.js';
 
+const MAX_ASSET_BYTES = 20 * 1024 * 1024;
+
 const strings = {
     back: 'Back',
     lockGroup: 'Lock %s',
@@ -13,12 +15,55 @@ const strings = {
     reload: 'Reload',
     keepMine: 'Keep mine',
     previewError: 'Preview error',
+    assetUnavailable: 'Model asset is unavailable.',
     errorLine: 'Line %s: ',
     rocks: '+ Rocks',
     palms: '+ Palms',
     orbs: '+ Orbs',
     monoliths: '+ Monoliths',
 };
+
+async function sendAsset({id, url}, send) {
+    if (!Number.isSafeInteger(id)) return;
+    try {
+        if (typeof url !== 'string' || url.length === 0) throw new Error();
+        const {href, origin} = window.location;
+        const assetUrl = new URL(url, href);
+        if (assetUrl.origin !== origin || !['http:', 'https:'].includes(assetUrl.protocol)) throw new Error();
+        const response = await fetch(assetUrl, {
+            credentials: 'same-origin',
+            redirect: 'error',
+            signal: AbortSignal.timeout(20_000),
+        });
+        if (!response.ok || Number(response.headers.get('content-length')) > MAX_ASSET_BYTES) {
+            void response.body?.cancel().catch(() => {});
+            throw new Error();
+        }
+
+        const reader = response.body.getReader();
+        const chunks = [];
+        let size = 0;
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > MAX_ASSET_BYTES) {
+                void reader.cancel().catch(() => {});
+                throw new Error();
+            }
+            chunks.push(value);
+        }
+        const data = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+            data.set(chunk, offset);
+            offset += chunk.byteLength;
+        }
+        send({type: 'asset', id, bytes: data.buffer}, [data.buffer]);
+    } catch {
+        send({type: 'asset', id, error: strings.assetUnavailable});
+    }
+}
 
 function button(label) {
     const control = document.createElement('button');
@@ -96,7 +141,7 @@ export function startStudio() {
     const shell = document.getElementById('shell');
     const frame = document.getElementById('diorama-frame');
     const nonce = new URL(frame.src).hash.slice(1);
-    const send = message => frame.contentWindow.postMessage({...message, nonce}, '*');
+    const send = (message, ...transfer) => frame.contentWindow.postMessage({...message, nonce}, '*', ...transfer);
     const code = document.getElementById('code');
     const runButton = document.getElementById('run');
     const live = document.getElementById('autorun');
@@ -322,6 +367,10 @@ export function startStudio() {
             return;
         }
         if (!ready) return;
+        if (message.type === 'need-asset') {
+            void sendAsset(message, send);
+            return;
+        }
         renderControls?.(message);
         if (message.type !== 'ran' && message.type !== 'error') return;
 
@@ -336,9 +385,10 @@ export function startStudio() {
             const detail = typeof message.message === 'string' ? message.message : '';
             errorLine = submittedCode === code.value ? line : null;
             log.textContent = errorLine ? strings.errorLine.replace('%s', errorLine) + detail : detail;
-            overlay.textContent = strings.previewError;
+            if (message.asset !== true) overlay.textContent = strings.previewError;
         }
         renderGutter();
+        if (message.type === 'error' && message.asset === true) return;
         running = false;
         refreshControls();
         if (queuedRun) run();
