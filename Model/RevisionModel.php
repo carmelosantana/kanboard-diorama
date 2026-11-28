@@ -38,7 +38,9 @@ class RevisionModel extends Base
                 }
             }
 
-            return $this->insertSnapshot($pdo, $sceneId, $scene, $source, $now, $creatorId);
+            $id = $this->insertSnapshot($pdo, $sceneId, $scene, $source, $now, $creatorId);
+            $this->prune($pdo, $sceneId);
+            return $id;
         });
     }
 
@@ -63,6 +65,7 @@ class RevisionModel extends Base
             }
 
             $this->insertSnapshot($pdo, $sceneId, $revision, 'restore', time(), $creatorId);
+            $this->prune($pdo, $sceneId);
             return true;
         });
     }
@@ -99,6 +102,17 @@ class RevisionModel extends Base
         $statement = $pdo->prepare($query);
         $statement->execute([$sceneId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    private function prune(PDO $pdo, int $sceneId): void
+    {
+        $statement = $pdo->prepare('SELECT id FROM diorama_revisions
+            WHERE scene_id = ? ORDER BY created_at DESC, id DESC LIMIT 100');
+        $statement->execute([$sceneId]);
+        $keep = $statement->fetchAll(PDO::FETCH_COLUMN);
+        $placeholders = implode(', ', array_fill(0, count($keep), '?'));
+        $delete = $pdo->prepare("DELETE FROM diorama_revisions WHERE scene_id = ? AND id NOT IN ($placeholders)");
+        $delete->execute([$sceneId, ...$keep]);
     }
 
     private function transaction(callable $operation): int|bool

@@ -103,6 +103,21 @@ class SceneModelTest extends Base
         $this->assertSame($sources, array_column($this->revisionRows($id), 'source'));
     }
 
+    public function testRecordingKeepsOnlyTheNewestHundredRevisionsForEachScene(): void
+    {
+        $id = $this->createScene();
+        $other = $this->createScene();
+        $revisions = $this->container['dioramaRevisionModel'];
+        $ids = [];
+        for ($i = 0; $i < 101; $i++) {
+            $ids[] = $revisions->record($id, 'chat');
+        }
+        $otherId = $revisions->record($other, 'chat');
+
+        $this->assertSame(array_slice($ids, 1), array_map('intval', array_column($this->revisionRows($id), 'id')));
+        $this->assertSame([$otherId], array_map('intval', array_column($this->revisionRows($other), 'id')));
+    }
+
     public function testRestoreAppliesSnapshotAndRecordsRestoredContent(): void
     {
         $initial = ['code' => 'box();', 'params' => '{"size":3}'];

@@ -241,6 +241,31 @@ class SceneControllerTest extends Base
         $this->assertSame($code, $model->getById($this->scene)['code']);
     }
 
+    public function testSaveRejectsAnOversizedRequestBeforeDecoding(): void
+    {
+        [$status, $body] = $this->callScene('save', 'manager', 'POST', ['scene_id' => $this->scene],
+            body: str_repeat('x', 640 * 1024 + 1));
+
+        $this->assertSame(413, $status);
+        $this->assertSame(['error' => 'payload_too_large'], $body);
+    }
+
+    public function testSaveRejectsOversizedEncodedJsonFields(): void
+    {
+        foreach (['params', 'locks', 'camera', 'packs'] as $field) {
+            [$status, $body] = $this->callScene('save', 'manager', 'POST', ['scene_id' => $this->scene],
+                body: json_encode([$field => [str_repeat('x', 64 * 1024)]]));
+            $this->assertSame(413, $status, $field);
+            $this->assertSame(['error' => $field.'_too_large'], $body, $field);
+        }
+
+        $row = $this->container['dioramaSceneModel']->getById($this->scene);
+        $this->assertSame('{}', $row['params']);
+        $this->assertSame('[]', $row['locks']);
+        $this->assertSame('{}', $row['camera']);
+        $this->assertSame('[]', $row['packs']);
+    }
+
     public function testSaveWithoutUpdatedAtOverwritesTheLatestCodeAndInvalidatesEditorVersions(): void
     {
         $query = ['scene_id' => $this->scene];

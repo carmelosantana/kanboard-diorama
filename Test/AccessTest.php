@@ -65,7 +65,18 @@ trait DioramaSceneRequests
         $this->container['response'] = $response;
 
         try {
-            (new SceneController($this->container))->$action();
+            $controller = new class($this->container, $body) extends SceneController {
+                public function __construct($container, private string $body)
+                {
+                    parent::__construct($container);
+                }
+
+                protected function readBody(): string
+                {
+                    return $this->body;
+                }
+            };
+            $controller->$action();
         } catch (AccessForbiddenException) {
             return [403, null];
         } catch (PageNotFoundException) {

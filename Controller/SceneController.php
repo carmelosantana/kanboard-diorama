@@ -13,6 +13,8 @@ class SceneController extends BaseController
 {
     private const MAX_CODE_BYTES = 200 * 1024;
     private const MAX_THUMBNAIL_BYTES = 256 * 1024;
+    private const MAX_BODY_BYTES = 640 * 1024;
+    private const MAX_JSON_FIELD_BYTES = 64 * 1024;
     private const JSON_FIELDS = ['params', 'locks', 'camera', 'packs'];
     private const WEBP_PREFIX = 'data:image/webp;base64,';
     private const DEFAULT_PRESET = 'random-world';
@@ -167,7 +169,12 @@ class SceneController extends BaseController
 
         $scene = $this->loadScene();
         $this->requireProjectRole((int) $scene['project_id'], write: true);
-        $payload = json_decode($this->request->getBody());
+        $raw = $this->readBody();
+        if (strlen($raw) > self::MAX_BODY_BYTES) {
+            $this->response->json(['error' => 'payload_too_large'], 413);
+            return;
+        }
+        $payload = json_decode($raw);
         $source = $payload->source ?? 'edit';
         if (! $payload instanceof \stdClass
             || ! in_array($source, ['edit', 'chat', 'dice', 'populate'], true)
@@ -199,6 +206,10 @@ class SceneController extends BaseController
             $encoded = is_array($value) || is_object($value) ? json_encode($value) : false;
             if ($encoded === false) {
                 $this->response->json(['error' => 'invalid_payload'], 400);
+                return;
+            }
+            if (strlen($encoded) > self::MAX_JSON_FIELD_BYTES) {
+                $this->response->json(['error' => $field.'_too_large'], 413);
                 return;
             }
             $values[$field] = $encoded;
@@ -265,6 +276,11 @@ class SceneController extends BaseController
 
         $this->response->withHeader('Allow', $method)->status(405);
         return false;
+    }
+
+    protected function readBody(): string
+    {
+        return file_get_contents('php://input', length: self::MAX_BODY_BYTES + 1) ?: '';
     }
 
     private function requirePost(): bool
