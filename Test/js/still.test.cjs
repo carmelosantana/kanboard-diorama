@@ -189,7 +189,7 @@ for (const failure of ['reply', 'timeout']) {
     });
 }
 
-test('Studio sends the selected still tier and attaches only a PNG returned on the preview channel', async t => {
+async function studioFixture(t, fetchResponse = async () => new Response('{"id":7}')) {
     const {startStudio} = await import('../../Assets/js/studio.js');
     class Control extends EventTarget {
         dataset = {};
@@ -206,9 +206,8 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
         ['shell', 'diorama-frame', 'code', 'run', 'autorun', 'gutter', 'overlay', 'log', 'populate',
             'st-mode', 'still-samples', 'progress', 'export'].map(id => [id, new Control()]),
     );
-    const {shell, code, progress} = elements;
+    const {shell, code} = elements;
     const frame = elements['diorama-frame'];
-    const samples = elements['still-samples'];
     const exportButton = elements.export;
     const modes = ['live', 'still'].map(mode => Object.assign(new Control(), {dataset: {mode}, textContent: mode}));
     shell.dataset = {scene: '{"task_id":12}', csrf: 'token'};
@@ -216,8 +215,7 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     shell.querySelector = () => new Control();
     frame.src = 'https://kanboard.example/frame#channel';
     const posted = [];
-    frame.contentWindow = {postMessage: (message, target, ...transfer) =>
-        posted.push({message, target, ...(transfer.length ? {transfer: transfer[0]} : {})})};
+    frame.contentWindow = {postMessage: (message, target) => posted.push({message, target})};
     code.value = 'box();';
     exportButton.dataset.attachUrl = '/diorama/scene/3/export';
     const document = {
@@ -228,21 +226,7 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     };
     const window = new EventTarget();
     window.location = new URL(document.baseURI);
-    t.mock.method(globalThis, 'fetch', async url => {
-        if (new URL(url).pathname.endsWith('/export')) return {ok: true, json: async () => ({id: 7})};
-        if (new URL(url).pathname.endsWith('/http-error.glb')) return new Response(null, {status: 404});
-        if (new URL(url).pathname.endsWith('/oversized.glb')) {
-            const body = new ReadableStream({
-                start(controller) {
-                    controller.enqueue(new Uint8Array(20 * 1024 * 1024));
-                    controller.enqueue(Uint8Array.of(1));
-                    controller.close();
-                },
-            });
-            return new Response(body);
-        }
-        return new Response(Uint8Array.of(1, 2, 3));
-    });
+    const fetch = t.mock.method(globalThis, 'fetch', fetchResponse);
     Object.assign(globalThis, {document, window});
     t.after(() => {
         delete globalThis.document;
@@ -256,33 +240,51 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     receive({type: 'ready'});
     receive({type: 'ran'});
 
-    receive({type: 'need-asset', id: 1, url: '/models/tree.glb'});
-    await new Promise(setImmediate);
-    assert.equal(fetch.mock.callCount(), 1);
-    const [modelUrl, modelOptions] = fetch.mock.calls[0].arguments;
-    assert.equal(String(modelUrl), 'https://kanboard.example/models/tree.glb');
-    assert.equal(modelOptions.credentials, 'same-origin');
-    assert.equal(modelOptions.redirect, 'error');
-    const asset = posted.at(-1);
-    assert.equal(asset.target, '*');
-    assert.equal(asset.message.type, 'asset');
-    assert.equal(asset.message.id, 1);
-    assert.equal(asset.message.nonce, 'channel');
-    assert.deepEqual(new Uint8Array(asset.message.bytes), Uint8Array.of(1, 2, 3));
-    assert.equal(asset.transfer[0], asset.message.bytes);
+    return {elements, exportButton, modes, posted, receive, fetch};
+}
 
-    receive({type: 'need-asset', id: 2, url: 'https://other.example/model.glb'});
-    await new Promise(setImmediate);
-    assert.equal(fetch.mock.callCount(), 1);
-    assert.deepEqual(posted.at(-1).message, {type: 'asset', id: 2, error: 'Model asset is unavailable.', nonce: 'channel'});
-    for (const [id, url] of [[3, '/models/http-error.glb'], [4, '/models/oversized.glb']]) {
-        receive({type: 'need-asset', id, url});
-        await new Promise(setImmediate);
-        assert.deepEqual(posted.at(-1).message, {type: 'asset', id, error: 'Model asset is unavailable.', nonce: 'channel'});
-    }
-    assert.equal(fetch.mock.callCount(), 3);
-    fetch.mock.resetCalls();
+for (const [scope, url] of [
+    ['same-origin', '/models/tree.glb'],
+    ['cross-origin', 'https://other.example/model.glb'],
+]) {
+    test(`Studio declines a ${scope} model URL without fetching it`, async t => {
+        const {fetch, posted, receive} = await studioFixture(t);
+        receive({type: 'need-asset', id: 1, url});
+        assert.equal(fetch.mock.callCount(), 0);
+        assert.deepEqual(posted.at(-1), {
+            message: {type: 'asset', id: 1, error: 'unsupported', nonce: 'channel'}, target: '*',
+        });
+    });
+}
 
+test('a model without URL support is skipped and the still PNG exports', async t => {
+    const {elements, receive} = await studioFixture(t);
+    const url = 'blob:scene';
+    const program = new Function('api', '\napi.model({url: "tree.glb"});\n//# sourceURL=' + url);
+    const {still, runtime, scene, messages} = await fixture({compile: async () => ({url, program})});
+    await still.handleMessage({type: 'run', code: 'models'});
+    await still.handleMessage({type: 'render', mode: 'still', samples: 8});
+    await still.handleMessage({type: 'export', id: 5});
+    assert.equal(runtime.hasPendingAssets, true);
+
+    const {id} = messages.find(({type}) => type === 'need-asset');
+    await still.handleMessage({type: 'asset', id, error: 'unsupported'});
+    await new Promise(setImmediate);
+
+    assert.equal(runtime.hasPendingAssets, false);
+    assert.equal(scene.children[0].children[0].children.length, 0);
+    for (let i = 0; i < 8; i++) still.render();
+    assert.equal(messages.at(-1).type, 'frame-blob');
+    assert.equal(messages.at(-1).id, 5);
+    const error = messages.find(({type}) => type === 'error');
+    assert.equal(error.asset, true);
+    receive(error);
+    assert.equal(elements.log.textContent, "Line 1: Model URLs aren't supported yet");
+});
+
+test('Studio sends the selected still tier and displays its progress', async t => {
+    const {elements, modes, posted, receive} = await studioFixture(t);
+    const samples = elements['still-samples'];
     assert.deepEqual(samples.children.map(({value}) => value), ['8', '32', '128']);
     assert.equal(samples.value, '32');
     assert.equal(samples.disabled, true);
@@ -294,8 +296,12 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     });
     assert.equal(modes[1].attributes['aria-pressed'], 'true');
     receive({type: 'progress', sample: 7, total: 8});
-    assert.equal(progress.value, 7);
+    assert.equal(elements.progress.value, 7);
 
+});
+
+test('Studio attaches a PNG returned on the preview channel', async t => {
+    const {exportButton, modes, posted, receive, fetch} = await studioFixture(t);
     const destinations = exportButton.previous;
     assert.deepEqual(destinations.children.map(({value}) => value), ['download', 'task', 'project']);
     destinations.value = 'task';
@@ -308,12 +314,9 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(fetch.mock.callCount(), 0);
 
-    receive({type: 'error', line: 1, message: 'Model asset is unavailable.', asset: true});
-    assert.equal(elements.log.textContent, 'Line 1: Model asset is unavailable.');
     receive({type: 'progress', sample: 8, total: 8});
     receive({type: 'frame-blob', id: request.id, blob});
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(progress.value, 8);
     assert.equal(fetch.mock.callCount(), 1);
     const [url, options] = fetch.mock.calls[0].arguments;
     assert.equal(url.href, 'https://kanboard.example/diorama/scene/3/export?task_id=12');
@@ -321,39 +324,63 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     assert.equal(exportButton.focused, true);
     assert.equal(modes[0].disabled, false);
 
-    t.mock.timers.enable({apis: ['setTimeout']});
-    for (const finish of [
-        () => t.mock.timers.tick(30_000),
-        () => receive({type: 'error', message: 'Scene failed.'}),
-    ]) {
+});
+
+for (const failure of ['frame timeout', 'scene error']) {
+    test(`Studio recovers from a ${failure} and ignores the late PNG`, async t => {
+        const {elements, exportButton, modes, posted, receive, fetch} = await studioFixture(t);
+        const destinations = exportButton.previous;
+        destinations.value = 'task';
+        modes[1].dispatchEvent(new Event('click'));
+        t.mock.timers.enable({apis: ['setTimeout']});
         exportButton.dispatchEvent(new Event('click'));
         const {id} = posted.at(-1).message;
         assert.equal(exportButton.disabled, true);
-        finish();
+        if (failure === 'frame timeout') t.mock.timers.tick(30_000);
+        else receive({type: 'error', message: 'Scene failed.'});
         await new Promise(setImmediate);
         assert.equal(exportButton.disabled, false);
         assert.equal(destinations.disabled, false);
         assert.equal(modes[0].disabled, false);
-        assert.equal(samples.disabled, false);
+        assert.equal(elements['still-samples'].disabled, false);
         assert.equal(exportButton.next.textContent, 'Could not export the PNG.');
-        receive({type: 'frame-blob', id, blob});
-        await new Promise(setImmediate);
-        assert.equal(fetch.mock.callCount(), 1);
-    }
 
-    fetch.mock.mockImplementation(async (url, {signal}) => new Promise((resolve, reject) => {
+        receive({type: 'frame-blob', id, blob: new Blob(['test'], {type: 'image/png'})});
+        await new Promise(setImmediate);
+        assert.equal(fetch.mock.callCount(), 0);
+    });
+}
+
+test('Studio aborts a PNG upload after 120 seconds', async t => {
+    let uploadSignal;
+    const {exportButton, posted, receive} = await studioFixture(t, (url, {signal}) => new Promise((resolve, reject) => {
+        uploadSignal = signal;
         signal.addEventListener('abort', () => reject(signal.reason), {once: true});
     }));
+    t.mock.timers.enable({apis: ['setTimeout']});
+    exportButton.previous.value = 'task';
     exportButton.dispatchEvent(new Event('click'));
-    receive({type: 'frame-blob', id: posted.at(-1).message.id, blob});
+    receive({type: 'frame-blob', id: posted.at(-1).message.id, blob: new Blob(['test'], {type: 'image/png'})});
     await new Promise(setImmediate);
     t.mock.timers.tick(119_999);
-    await new Promise(setImmediate);
+    assert.equal(uploadSignal.aborted, false);
     assert.equal(exportButton.disabled, true);
     t.mock.timers.tick(1);
     await new Promise(setImmediate);
+    assert.equal(uploadSignal.aborted, true);
     assert.equal(exportButton.disabled, false);
     assert.equal(exportButton.next.textContent, 'Could not upload the PNG.');
+});
+
+test('Studio suggests downloading a PNG that the server rejects as too large', async t => {
+    const {exportButton, posted, receive} = await studioFixture(t, async () =>
+        Response.json({error: 'png_too_large'}, {status: 413}));
+    exportButton.previous.value = 'task';
+    exportButton.dispatchEvent(new Event('click'));
+    receive({type: 'frame-blob', id: posted.at(-1).message.id, blob: new Blob(['test'], {type: 'image/png'})});
+    await new Promise(setImmediate);
+    assert.equal(exportButton.next.textContent, 'This image is too large to attach; download it instead.');
+    assert.equal(exportButton.disabled, false);
 });
 
 test('export timeout restarts on refinement progress and expires after 30 seconds of silence', async t => {

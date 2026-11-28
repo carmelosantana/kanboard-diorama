@@ -7,6 +7,9 @@ opaque origin. The parent fetches the two vendored Three.js build files and send
 their text in `load-runtime`. Both ends check the sender window and the per-frame
 channel nonce. The parent also checks that the sender origin is opaque.
 
+The parent fetches nothing for scenes in 1.0; model() URLs are answered as
+unsupported. Safe model import is tracked separately.
+
 The frame creates blob URLs in dependency order and rewrites each module's
 literal import and re-export specifiers to its dependencies' URLs. The frame
 creates the core blob first, rewrites `./three.core.js` in the Three.js entry,

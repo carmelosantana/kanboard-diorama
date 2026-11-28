@@ -4,6 +4,7 @@ import {API_NAMES, createApi} from './api.js';
 
 const strings = {
     assetUnavailable: 'Model asset is unavailable.',
+    modelUrlsUnsupported: "Model URLs aren't supported yet",
     modelUrlRequired: 'model() requires an asset URL.',
 };
 const ASSET_TIMEOUT_MS = 20_000;
@@ -111,7 +112,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
         pendingAssets.delete(id);
         clearTimeout(pending.timeout);
         if (error === undefined && bytes instanceof ArrayBuffer && bytes.byteLength > 0) pending.resolve(bytes);
-        else pending.reject(new Error(strings.assetUnavailable));
+        else pending.reject(new Error(error === 'unsupported' ? strings.modelUrlsUnsupported : strings.assetUnavailable));
     }
 
     function getWaterNormals() {

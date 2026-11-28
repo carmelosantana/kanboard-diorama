@@ -12,6 +12,7 @@ const strings = {
     attached: 'PNG attached.',
     exportFailed: 'Could not export the PNG.',
     uploadFailed: 'Could not upload the PNG.',
+    pngTooLarge: 'This image is too large to attach; download it instead.',
 };
 
 export function createStillRuntime({THREE, renderer, runtime, getSun, reply, random = Math.random}) {
@@ -201,6 +202,7 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
         if (destination === 'task') url.searchParams.set('task_id', taskId);
         const upload = new AbortController();
         const timeout = setTimeout(() => upload.abort(), UPLOAD_TIMEOUT_MS);
+        let result;
         try {
             const response = await fetch(url, {
                 method: 'POST',
@@ -209,14 +211,14 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
                 body: blob,
                 signal: upload.signal,
             });
-            if (!response.ok) throw new Error();
-            const {id} = await response.json();
-            return id;
+            result = await response.json();
+            if (response.ok) return result.id;
         } catch {
             throw new Error(strings.uploadFailed);
         } finally {
             clearTimeout(timeout);
         }
+        throw new Error(result?.error === 'png_too_large' ? strings.pngTooLarge : strings.uploadFailed);
     }
 
     return {
@@ -287,7 +289,9 @@ export function mountExportMenu(button, exporter, setBusy) {
             await exporter.request(destination);
             status.textContent = destination === 'download' ? '' : strings.attached;
         } catch (error) {
-            status.textContent = error?.message === strings.uploadFailed ? strings.uploadFailed : strings.exportFailed;
+            const message = error?.message;
+            status.textContent = [strings.uploadFailed, strings.pngTooLarge].includes(message)
+                ? message : strings.exportFailed;
         } finally {
             button.disabled = select.disabled = false;
             setBusy(false);
