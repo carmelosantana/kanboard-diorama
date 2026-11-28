@@ -6,6 +6,8 @@ use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Security\Role;
+use Kanboard\Model\UserModel;
+use Kanboard\Plugin\Diorama\Model\RevisionModel;
 
 class SceneController extends BaseController
 {
@@ -115,6 +117,48 @@ class SceneController extends BaseController
         $this->response->json(['id' => $id], 201);
     }
 
+    public function revisions(): void
+    {
+        if (! $this->requireMethod('GET')) {
+            return;
+        }
+
+        $scene = $this->loadScene();
+        $this->requireProjectRole((int) $scene['project_id']);
+        $table = RevisionModel::TABLE;
+        $rows = $this->db->table($table)->eq('scene_id', (int) $scene['id'])
+            ->columns("$table.id", 'creator_id', "$table.created_at", 'source', 'users.name', 'users.username')
+            ->join(UserModel::TABLE, 'id', 'creator_id')
+            ->orderBy("$table.created_at", 'DESC')->orderBy("$table.id", 'DESC')->limit(50)->findAll();
+        $this->response->withHeader('Cache-Control', 'private, no-store')->json([
+            'revisions' => array_map(static fn (array $row): array => [
+                'id' => (int) $row['id'],
+                'created_at' => (int) $row['created_at'],
+                'creator_id' => (int) $row['creator_id'],
+                'author' => $row['name'] ?: $row['username'],
+                'source' => $row['source'],
+            ], $rows),
+        ]);
+    }
+
+    public function restore(): void
+    {
+        if (! $this->requirePost()) {
+            return;
+        }
+
+        $scene = $this->loadScene();
+        $this->requireProjectRole((int) $scene['project_id'], write: true);
+        $revisionId = $this->request->getIntegerParam('revision_id');
+        $belongsToScene = $this->db->table(RevisionModel::TABLE)->eq('id', $revisionId)
+            ->eq('scene_id', (int) $scene['id'])->exists();
+        if (! $belongsToScene || ! $this->dioramaRevisionModel->restore($revisionId)) {
+            throw new PageNotFoundException();
+        }
+
+        $this->response->status(204);
+    }
+
     public function save(): void
     {
         if (! $this->requirePost()) {
@@ -124,7 +168,10 @@ class SceneController extends BaseController
         $scene = $this->loadScene();
         $this->requireProjectRole((int) $scene['project_id'], write: true);
         $payload = json_decode($this->request->getBody());
+        $source = $payload->source ?? 'edit';
         if (! $payload instanceof \stdClass
+            || ! in_array($source, ['edit', 'chat', 'dice', 'populate'], true)
+            || (property_exists($payload, 'source') && $payload->source === null)
             || (property_exists($payload, 'updated_at') && ! is_int($payload->updated_at))) {
             $this->response->json(['error' => 'invalid_payload'], 400);
             return;
@@ -159,7 +206,7 @@ class SceneController extends BaseController
 
         $id = (int) $scene['id'];
         $currentVersion = (int) $scene['updated_at'];
-        // Missing updated_at means last-write-wins for the chat and restore paths.
+        // Missing updated_at means last-write-wins.
         $expected = $payload->updated_at ?? null;
         if ($expected !== null && $expected !== $currentVersion) {
             $this->response->json(['error' => 'scene_conflict', 'updated_at' => $currentVersion], 409);
@@ -186,6 +233,7 @@ class SceneController extends BaseController
                 return;
             }
             $currentVersion = $savedVersion;
+            $this->dioramaRevisionModel->record($id, $source);
         }
         $this->response->json(['id' => $id, 'updated_at' => $currentVersion]);
     }

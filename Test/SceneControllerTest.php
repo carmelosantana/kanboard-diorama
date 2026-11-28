@@ -1,6 +1,7 @@
 <?php
 
 use KanboardTests\units\Base;
+use Kanboard\Plugin\Diorama\Model\RevisionModel;
 
 require_once __DIR__.'/AccessTest.php';
 
@@ -16,6 +17,8 @@ class SceneControllerTest extends Base
             'diorama/scene/23' => 'show',
             'diorama/scene/23/save' => 'save',
             'diorama/scene/23/delete' => 'delete',
+            'diorama/scene/23/revisions' => 'revisions',
+            'diorama/scene/23/restore' => 'restore',
         ] as $path => $action) {
             $this->assertSame([
                 'controller' => 'SceneController',
@@ -28,7 +31,7 @@ class SceneControllerTest extends Base
     public function testEveryWriteRequiresPostAndCsrf(): void
     {
         $query = ['project_id' => $this->project, 'scene_id' => $this->scene];
-        foreach (['create', 'save', 'delete'] as $action) {
+        foreach (['create', 'save', 'delete', 'restore'] as $action) {
             $this->assertSame(405, $this->callScene($action, 'manager', 'GET', $query)[0], $action);
             foreach ([null, 'invalid'] as $csrf) {
                 $this->assertSame(403, $this->callScene($action, 'manager', 'POST', $query,
@@ -37,6 +40,99 @@ class SceneControllerTest extends Base
         }
         $this->assertCount(1, $this->container['dioramaSceneModel']->getAllByProject($this->project));
         $this->assertSame('', $this->container['dioramaSceneModel']->getById($this->scene)['code']);
+    }
+
+    public function testRevisionsListTheNewestFiftyForThisSceneWithSourceAndAuthor(): void
+    {
+        $model = $this->container['dioramaRevisionModel'];
+        $revisions = $this->container['db']->table(RevisionModel::TABLE);
+        $ids = [];
+        for ($i = 0; $i < 52; $i++) {
+            $ids[] = $model->record($this->scene, 'chat', $this->users['member']);
+        }
+        $revisions->eq('scene_id', $this->scene)->update(['created_at' => 100]);
+        // An older ID with a newer timestamp still sorts first.
+        $this->container['db']->table(RevisionModel::TABLE)->eq('id', $ids[0])->update(['created_at' => 101]);
+        $model->record($this->createScene(), 'dice', $this->users['manager']);
+
+        $query = ['scene_id' => $this->scene];
+        $this->assertSame(403, $this->callScene('revisions', 'outsider', 'GET', $query)[0]);
+        $this->assertSame(405, $this->callScene('revisions', 'member', 'POST', $query)[0]);
+        [$status, $body] = $this->callScene('revisions', 'viewer', 'GET', $query);
+        $this->assertSame(200, $status);
+        $this->assertSame([$ids[0], ...array_slice(array_reverse($ids), 0, 49)], array_column($body['revisions'], 'id'));
+        $this->assertSame('chat', $body['revisions'][0]['source']);
+        $this->assertSame('member', $body['revisions'][0]['author']);
+        $this->assertSame($this->users['member'], $body['revisions'][0]['creator_id']);
+        $this->assertSame(101, $body['revisions'][0]['created_at']);
+    }
+
+    public function testMemberCanRestoreCodeAndParamsAndRecordsTheRestore(): void
+    {
+        $scenes = $this->container['dioramaSceneModel'];
+        $scenes->update($this->scene, ['code' => 'snapshot', 'params' => '{"seed":7}']);
+        $id = $this->container['dioramaRevisionModel']->record($this->scene, 'edit', $this->users['manager']);
+        $scenes->update($this->scene, ['code' => 'new', 'params' => '{}', 'locks' => '["sky"]']);
+        $query = ['scene_id' => $this->scene, 'revision_id' => $id];
+
+        foreach (['viewer', 'outsider'] as $user) {
+            $this->assertSame(403, $this->callScene('restore', $user, 'POST', $query)[0]);
+        }
+        $this->assertSame('new', $scenes->getById($this->scene)['code']);
+        $this->assertSame(204, $this->callScene('restore', 'member', 'POST', $query)[0]);
+        $row = $scenes->getById($this->scene);
+        $this->assertSame('snapshot', $row['code']);
+        $this->assertSame('{"seed":7}', $row['params']);
+        $this->assertSame('["sky"]', $row['locks']);
+
+        $restored = $this->container['db']->table(RevisionModel::TABLE)->eq('scene_id', $this->scene)
+            ->eq('source', 'restore')->findOne();
+        $this->assertSame($this->users['member'], (int) $restored['creator_id']);
+        $this->assertSame('snapshot', $restored['code']);
+    }
+
+    public function testCannotRestoreARevisionFromAnotherScene(): void
+    {
+        $other = $this->createScene(['project_id' => $this->otherProject, 'code' => 'old']);
+        $id = $this->container['dioramaRevisionModel']->record($other, 'edit', $this->users['outsider']);
+        $scenes = $this->container['dioramaSceneModel'];
+        $scenes->update($other, ['code' => 'new']);
+        $this->assertSame(404, $this->callScene('restore', 'member', 'POST', [
+            'scene_id' => $this->scene, 'revision_id' => $id,
+        ])[0]);
+        $this->assertSame('new', $scenes->getById($other)['code']);
+        $this->assertSame('', $scenes->getById($this->scene)['code']);
+    }
+
+    public function testEditSnapshotsAreThrottledAndResumeAfterThirtySeconds(): void
+    {
+        $query = ['scene_id' => $this->scene];
+        $this->assertSame(200, $this->callScene('save', 'member', 'POST', $query, body: '{"code":"first"}')[0]);
+        $this->assertSame(200, $this->callScene('save', 'member', 'POST', $query, body: '{"code":"throttled"}')[0]);
+        $edits = fn () => $this->container['db']->table(RevisionModel::TABLE)->eq('scene_id', $this->scene)->eq('source', 'edit');
+        $this->assertSame(['first'], array_column($edits()->findAll(), 'code'));
+        $edits()->update(['created_at' => time() - 31]);
+        $this->assertSame(200, $this->callScene('save', 'member', 'POST', $query, body: '{"code":"next"}')[0]);
+        $this->assertSame(['first', 'next'], array_column($edits()->orderBy('id', 'ASC')->findAll(), 'code'));
+    }
+
+    public function testActionSourcesRecordEverySuccessfulSave(): void
+    {
+        $query = ['scene_id' => $this->scene];
+        $snapshots = [];
+        foreach (['chat', 'dice', 'populate'] as $source) {
+            for ($i = 1; $i <= 2; $i++) {
+                $code = "$source $i";
+                $payload = ['code' => $code, 'source' => $source];
+                $this->assertSame(200, $this->callScene('save', 'member', 'POST', $query, body: json_encode($payload))[0]);
+                $snapshots[] = ['code' => $code, 'source' => $source];
+            }
+        }
+        $this->assertSame(400, $this->callScene('save', 'member', 'POST', $query,
+            body: '{"code":"invalid","source":"restore"}')[0]);
+        $rows = $this->container['db']->table(RevisionModel::TABLE)->eq('scene_id', $this->scene)
+            ->columns('code', 'source')->orderBy('id', 'ASC')->findAll();
+        $this->assertEquals($snapshots, $rows);
     }
 
     public function testSaveStoresJsonPayloadAndPreservesSceneIdentity(): void

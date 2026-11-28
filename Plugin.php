@@ -20,6 +20,8 @@ class Plugin extends Base
         $this->route->addRoute('diorama/project/:project_id/scenes/create', 'SceneController', 'create', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id', 'SceneController', 'show', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/save', 'SceneController', 'save', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id/revisions', 'SceneController', 'revisions', 'Diorama');
+        $this->route->addRoute('diorama/scene/:scene_id/restore', 'SceneController', 'restore', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/delete', 'SceneController', 'delete', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/export', 'ExportController', 'attach', 'Diorama');
         $this->route->addRoute('diorama/scene/:scene_id/chat', 'SceneChatController', 'send', 'Diorama');
