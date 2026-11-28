@@ -43,6 +43,6 @@ class PluginVersionTest extends Base
 
     public function testRecommendsExactlyAiConnector(): void
     {
-        $this->assertSame(['AiConnector' => '1.3.0'], $this->deps($this->manifest(), 'recommends'));
+        $this->assertSame(['AiConnector' => '1.5.0'], $this->deps($this->manifest(), 'recommends'));
     }
 }

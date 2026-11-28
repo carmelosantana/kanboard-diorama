@@ -45,7 +45,7 @@ class SceneChatControllerTest extends Base
             ->invoke(new SceneChatController($this->container));
     }
 
-    public function testRegisteredRouteUsesStructuredProviderAndConsumesQuota(): void
+    public function testRegisteredRouteUsesStructuredProviderAndFinishesReservedAttempt(): void
     {
         $registry = $this->registry();
         $this->assertArrayHasKey('diorama.chat', $registry->features());
@@ -71,10 +71,26 @@ class SceneChatControllerTest extends Base
         $this->assertSame([200, ['reply' => self::REPLY, 'model' => 'scene-model']], $this->send($registry));
         $this->assertSame(1, $this->container['db']->table(AiQuota::TABLE)
             ->eq('user_id', $this->users['member'])->eq('feature', 'diorama.chat')->count());
+        $attempt = $this->container['db']->table(AiQuota::ATTEMPTS_TABLE)
+            ->eq('user_id', $this->users['member'])->eq('feature', 'diorama.chat')->findOne();
+        $this->assertSame('finished', $attempt['status']);
+        $this->assertNotSame('', $attempt['attempt_key']);
 
         $refusal = (new AiQuota($this->container))->consume($this->users['member'], 'diorama.chat', 'add fog');
         $this->assertIsString($refusal);
         $this->assertSame([429, ['error' => $refusal]], $this->send($registry));
+    }
+
+    public function testProviderFailureClosesReservedAttemptAsFailed(): void
+    {
+        $registry = $this->registry();
+        $provider = $this->createMock(ProviderInterface::class);
+        $provider->expects($this->once())->method('structured')->willThrowException(new RuntimeException('offline'));
+        $registry->setProviderForTesting($provider);
+
+        $this->assertSame(502, $this->send($registry)[0]);
+        $this->assertSame('failed', $this->container['db']->table(AiQuota::ATTEMPTS_TABLE)
+            ->eq('user_id', $this->users['member'])->eq('feature', 'diorama.chat')->findOneColumn('status'));
     }
 
     public function testRejectsOversizedCodeAndProviderCodeOrAppend(): void
@@ -121,6 +137,25 @@ class SceneChatControllerTest extends Base
             }
         }
         $this->assertFalse(class_exists(ProviderRegistry::class));
+        $this->assertSame(404, $this->send(null)[0]);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testConnectorWithoutReservationsReturns404(): void
+    {
+        foreach (spl_autoload_functions() as $autoload) {
+            if (is_array($autoload) && $autoload[0] instanceof \Composer\Autoload\ClassLoader) {
+                $autoload[0]->setPsr4('Kanboard\\Plugin\\AiConnector\\', []);
+                $autoload[0]->setPsr4('Kanboard\\Plugin\\', []);
+            }
+        }
+        class_alias((new class {})::class, ProviderRegistry::class);
+        class_alias((new class {})::class, AiQuota::class);
+
+        $this->assertFalse(method_exists(AiQuota::class, 'reserve'));
         $this->assertSame(404, $this->send(null)[0]);
     }
 

@@ -104,7 +104,7 @@ class StudioPageTest extends Base
      * @preserveGlobalState disabled
      * @dataProvider connectorStates
      */
-    public function testChatTabRequiresAReadyConnector(?bool $ready): void
+    public function testChatTabRequiresAReadyConnector(?bool $ready, bool $supportsReservations = true): void
     {
         if ($ready === null) {
             foreach (spl_autoload_functions() as $autoload) {
@@ -124,17 +124,27 @@ class StudioPageTest extends Base
             };
             $registry::$ready = $ready;
             class_alias($registry::class, ProviderRegistry::class);
+            $quota = $supportsReservations ? new class {
+                public function reserve(): void {}
+            } : new class {};
+            class_alias($quota::class, \Kanboard\Plugin\AiConnector\Model\AiQuota::class);
         }
         $this->assertSame($ready !== null, class_exists(ProviderRegistry::class));
 
         $page = \Dom\HTMLDocument::createFromString($this->showStudio());
-        $this->assertSame($ready === true, $page->querySelector('#left-tabs [data-tab="chat"]') !== null);
-        $this->assertSame($ready === true, $page->getElementById('chat') !== null);
+        $expected = $ready === true && $supportsReservations;
+        $this->assertSame($expected, $page->querySelector('#left-tabs [data-tab="chat"]') !== null);
+        $this->assertSame($expected, $page->getElementById('chat') !== null);
     }
 
     public static function connectorStates(): array
     {
-        return ['absent' => [null], 'unready' => [false], 'ready' => [true]];
+        return [
+            'absent' => [null],
+            'unready' => [false],
+            'ready' => [true],
+            'pre-reservation connector' => [true, false],
+        ];
     }
 
     private function showStudio(string $user = 'viewer', array $query = []): string

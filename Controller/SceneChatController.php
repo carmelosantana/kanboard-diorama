@@ -49,7 +49,8 @@ class SceneChatController extends BaseController
 
     public function send(): void
     {
-        if (! class_exists(ProviderRegistry::class) || ! class_exists(AiQuota::class)) {
+        if (! class_exists(ProviderRegistry::class) || ! class_exists(AiQuota::class)
+            || ! method_exists(AiQuota::class, 'reserve')) {
             throw new PageNotFoundException();
         }
         if ($this->request->getMethod() !== 'POST') {
@@ -113,9 +114,16 @@ class SceneChatController extends BaseController
             $messages[] = ['role' => 'user', 'content' => 'That did not work: '.$repair['error']
                 .' Answer again with the same JSON shape and fix only that.'];
         }
-        $refusal = (new AiQuota($this->container))->consume($userId, self::FEATURE, array_column($messages, 'content'));
-        if ($refusal !== null) {
-            $this->response->json(['error' => $refusal], 429);
+        $quota = new AiQuota($this->container);
+        $reservation = $quota->reserve(
+            $userId,
+            self::FEATURE,
+            array_column($messages, 'content'),
+            bin2hex(random_bytes(16)),
+            300.0
+        );
+        if (! $reservation->ok()) {
+            $this->response->json(['error' => $reservation->message], 429);
             return;
         }
 
@@ -125,23 +133,26 @@ class SceneChatController extends BaseController
             session_write_close();
         }
         set_time_limit(300);
+        $status = 'failed';
         try {
             $reply = $registry->structured($messages, json_encode(self::SCHEMA, JSON_THROW_ON_ERROR), $profileId);
+            if (! self::matches($reply, self::SCHEMA)) {
+                $this->response->json(['error' => t('The AI provider returned an invalid chat reply.')], 502);
+                return;
+            }
+            if (strlen($reply['code']) > self::MAX_CODE_BYTES || strlen($reply['append']) > self::MAX_CODE_BYTES) {
+                $this->response->json(['error' => t('The AI reply exceeds 200 KB of scene code.')], 502);
+                return;
+            }
+            $model = $profile['model'] !== '' ? $profile['model'] : (ProviderRegistry::DEFAULT_MODELS[$profile['provider']] ?? '');
+            $this->response->json(['reply' => $reply, 'model' => $model]);
+            $status = 'finished';
         } catch (\Throwable $error) {
             $this->logger->error('[Diorama] Chat provider failed: '.$error::class);
             $this->response->json(['error' => t('The AI provider could not answer the chat request.')], 502);
-            return;
+        } finally {
+            $quota->closeAttempt($userId, $reservation->attemptId, $status);
         }
-        if (! self::matches($reply, self::SCHEMA)) {
-            $this->response->json(['error' => t('The AI provider returned an invalid chat reply.')], 502);
-            return;
-        }
-        if (strlen($reply['code']) > self::MAX_CODE_BYTES || strlen($reply['append']) > self::MAX_CODE_BYTES) {
-            $this->response->json(['error' => t('The AI reply exceeds 200 KB of scene code.')], 502);
-            return;
-        }
-        $model = $profile['model'] !== '' ? $profile['model'] : (ProviderRegistry::DEFAULT_MODELS[$profile['provider']] ?? '');
-        $this->response->json(['reply' => $reply, 'model' => $model]);
     }
 
     private function createRegistry(): ProviderRegistry
@@ -149,9 +160,9 @@ class SceneChatController extends BaseController
         // Keep the connector's routing, guarded HTTP client, schema handling and decoder.
         // Its registry does not yet take provider options for a structured call.
         return new class($this->container) extends ProviderRegistry {
-            public function buildProvider(?string $profileId = null): ProviderInterface
+            public function buildProvider(?string $profileId = null, array $attribution = []): ProviderInterface
             {
-                $provider = parent::buildProvider($profileId);
+                $provider = parent::buildProvider($profileId, $attribution);
                 $profile = $this->findProfile($profileId ?? $this->getDefaultProfileId());
                 if (($profile['provider'] ?? null) !== self::PROVIDER_OLLAMA) {
                     return $provider;

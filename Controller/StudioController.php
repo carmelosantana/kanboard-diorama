@@ -6,6 +6,7 @@ use Kanboard\Controller\BaseController;
 use Kanboard\Core\Controller\AccessForbiddenException;
 use Kanboard\Core\Controller\PageNotFoundException;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\AiConnector\Model\AiQuota;
 use Kanboard\Plugin\AiConnector\Model\ProviderRegistry;
 
 class StudioController extends BaseController
@@ -40,7 +41,8 @@ class StudioController extends BaseController
                 'scene' => $scene,
                 'saveUrl' => $saveUrl,
                 'csrf' => $this->token->getReusableCSRFToken(),
-                'showChat' => class_exists(ProviderRegistry::class) && (new ProviderRegistry($this->container))->isReady(),
+                'showChat' => class_exists(ProviderRegistry::class) && class_exists(AiQuota::class)
+                    && method_exists(AiQuota::class, 'reserve') && (new ProviderRegistry($this->container))->isReady(),
             ]));
     }
 

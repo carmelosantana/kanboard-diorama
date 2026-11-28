@@ -17,8 +17,8 @@
     "recommends": [
         {
             "plugin": "AiConnector",
-            "min_version": "1.3.0",
-            "reason": "the scene chat; Diorama works fully without it"
+            "min_version": "1.5.0",
+            "reason": "reserved concurrency for scene chat; Diorama works fully without it"
         }
     ]
 }
