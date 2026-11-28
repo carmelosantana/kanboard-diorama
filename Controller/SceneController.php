@@ -154,16 +154,16 @@ class SceneController extends BaseController
             $savedVersion = $this->db->transaction(function () use ($id, $values, $expected): int|bool {
                 $saved = $expected === null
                     ? $this->dioramaSceneModel->update($id, $values)
-                    : $this->dioramaSceneModel->updateIfVersion($id, $values, (string) $expected);
+                    : $this->dioramaSceneModel->updateIfVersion($id, $values, $expected);
 
                 $version = $saved ? $this->dioramaSceneModel->getById($id)['updated_at'] ?? null : null;
                 return $version === null ? false : (int) $version;
             });
             if ($savedVersion === false) {
-                $current = $this->loadScene();
                 if ($expected === null) {
                     $this->response->json(['error' => 'save_failed'], 500);
                 } else {
+                    $current = $this->loadScene();
                     $this->response->json(['error' => 'scene_conflict', 'updated_at' => (int) $current['updated_at']], 409);
                 }
                 return;

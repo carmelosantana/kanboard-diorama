@@ -47,14 +47,14 @@ class SceneModelTest extends Base
     {
         $id = $this->createScene();
         $scenes = $this->container['dioramaSceneModel'];
-        $version = (string) $scenes->getById($id)['updated_at'];
+        $version = (int) $scenes->getById($id)['updated_at'];
         $this->assertTrue($scenes->updateIfVersion($id, [
             'code' => 'box();',
             'is_removed' => 1,
             'updated_at' => 0,
         ], $version));
         $updated = $scenes->getById($id);
-        $this->assertGreaterThan((int) $version, (int) $updated['updated_at']);
+        $this->assertGreaterThan($version, (int) $updated['updated_at']);
         $this->assertFalse($scenes->updateIfVersion($id, ['code' => 'stale'], $version));
         $this->assertSame('box();', $scenes->getById($id)['code']);
     }

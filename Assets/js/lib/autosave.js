@@ -50,6 +50,7 @@ export function createAutosave({
             pending = {...changes, ...pending};
             failed = true;
             keepaliveRequested ||= keepalive;
+            // Replace any edit timer so pending changes share the same five-second backoff.
             if (!retry) scheduleFlush(5000, true);
             onError?.();
         } finally {
@@ -83,9 +84,10 @@ export function createAutosave({
     };
 }
 
-export function createCodeHistory(read, write) {
+export function createCodeHistory(read, write, now = () => performance.now()) {
     const states = [];
     let current = read();
+    let lastEditAt;
 
     function remember(value) {
         if (value === states.at(-1)) return;
@@ -100,10 +102,13 @@ export function createCodeHistory(read, write) {
         recordEdit() {
             const value = read();
             if (value === current) return;
-            remember(current);
+            const editedAt = now();
+            if (lastEditAt === undefined || editedAt - lastEditAt >= 1000) remember(current);
+            lastEditAt = editedAt;
             current = value;
         },
         setCode(value) {
+            lastEditAt = undefined;
             const previous = read();
             if (value === previous) return;
             remember(previous);
@@ -112,6 +117,7 @@ export function createCodeHistory(read, write) {
         },
         undo() {
             if (!states.length) return;
+            lastEditAt = undefined;
             current = states.pop();
             write(current);
         },

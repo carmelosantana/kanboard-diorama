@@ -5,7 +5,6 @@ namespace Kanboard\Plugin\Diorama\Model;
 use Kanboard\Core\Base;
 use PDOStatement;
 use PicoDb\Table;
-use RuntimeException;
 
 class SceneModel extends Base
 {
@@ -63,17 +62,12 @@ class SceneModel extends Base
         return $this->write($id, $values) !== false;
     }
 
-    public function updateIfVersion(int $id, array $fields, string $expectedVersion): bool
+    public function updateIfVersion(int $id, array $fields, int $expectedVersion): bool
     {
-        $result = $this->write($id, $fields, $expectedVersion);
-        if ($result === false) {
-            throw new RuntimeException('Unable to save the Diorama scene.');
-        }
-
-        return $result->rowCount() === 1;
+        return $this->write($id, $fields, $expectedVersion)->rowCount() === 1;
     }
 
-    private function write(int $id, array $fields, ?string $expectedVersion = null): PDOStatement|false
+    private function write(int $id, array $fields, ?int $expectedVersion = null): PDOStatement|false
     {
         $fields = array_intersect_key($fields, array_flip(self::EDITABLE_FIELDS));
         $columns = $this->db->escapeIdentifierList(array_keys($fields));

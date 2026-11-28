@@ -153,7 +153,8 @@ test('undo restores the latest typed text before stepping back through populate'
     const {createCodeHistory} = await import('../../Assets/js/lib/autosave.js');
     const {populate} = await import('../../Assets/js/lib/populate.js');
     let code = '';
-    const history = createCodeHistory(() => code, value => { code = value; });
+    let now = 0;
+    const history = createCodeHistory(() => code, value => { code = value; }, () => now);
     code = 'box();';
     history.recordEdit();
     history.setCode(populate(code, 'rocks'));
@@ -161,12 +162,38 @@ test('undo restores the latest typed text before stepping back through populate'
     code += '\nsphere();';
     history.recordEdit();
     const typed = code;
+    now += 1000;
     code += '\nplane();';
     history.recordEdit();
     history.undo();
     assert.equal(code, typed);
     history.undo();
     assert.equal(code, populated);
+    history.undo();
+    assert.equal(code, 'box();');
+});
+
+test('a typing burst after populate takes one undo slot and undo starts a new burst', async () => {
+    const {createCodeHistory} = await import('../../Assets/js/lib/autosave.js');
+    const {populate} = await import('../../Assets/js/lib/populate.js');
+    let code = 'box();';
+    let now = 0;
+    const history = createCodeHistory(() => code, value => { code = value; }, () => now);
+    const populated = populate(code, 'rocks');
+    history.setCode(populated);
+
+    for (let i = 0; i < 120; i++) {
+        now += 20;
+        code += 'x';
+        history.recordEdit();
+    }
+    history.undo();
+    assert.equal(code, populated);
+    history.undo();
+    assert.equal(code, 'box();');
+
+    code += '\nsphere();';
+    history.recordEdit();
     history.undo();
     assert.equal(code, 'box();');
 });
