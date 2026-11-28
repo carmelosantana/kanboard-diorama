@@ -20,6 +20,13 @@ export async function reportGpuInfo(gl, gpu, reply) {
     }
 }
 
+function blockWebRtc(frameWindow) {
+    Object.defineProperties(frameWindow, Object.fromEntries(
+        ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate']
+            .map(name => [name, {value: undefined, writable: false, enumerable: false, configurable: false}]),
+    ));
+}
+
 async function loadSceneRuntime(modules, reply, frameWindow) {
     const urls = createModuleUrls(modules, source =>
         URL.createObjectURL(new Blob([source], {type: 'text/javascript'})),
@@ -70,6 +77,7 @@ async function loadSceneRuntime(modules, reply, frameWindow) {
 }
 
 export function startRuntimeFrame(frameWindow, nonce, loadRuntime = loadSceneRuntime) {
+    blockWebRtc(frameWindow);
     const parent = frameWindow.parent;
     if (parent === frameWindow) return;
 

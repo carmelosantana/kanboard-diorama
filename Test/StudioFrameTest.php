@@ -19,6 +19,7 @@ class StudioFrameTest extends Base
         }
         $this->assertSame("'none'", $directives['default-src']);
         $this->assertSame("'none'", $directives['connect-src']);
+        $this->assertSame("'block'", $directives['webrtc']);
         $this->assertSame('blob: data:', $directives['img-src']);
         $this->assertMatchesRegularExpression("/^'nonce-[a-f0-9]{32}' blob:$/D", $directives['script-src']);
         [$scriptNonce] = explode(' ', $directives['script-src']);

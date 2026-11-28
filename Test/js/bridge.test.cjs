@@ -87,3 +87,38 @@ test('frame dispatches runtime commands only from its parent on the bound channe
     assert.deepEqual(received, [run, setParam, asset].map(data => ({nonce, ...data})));
     assert.deepEqual(replies, [[{type: 'ready', nonce}, origin], [{type: 'ran', nonce, objects: 1}, origin]]);
 });
+
+test('frame blocks immutable WebRTC globals before loading scene code', async () => {
+    const source = ['lib/bridge.js', 'lib/module-urls.js', 'runtime/boot.js']
+        .map(file => readFileSync(resolve(__dirname, '../../Assets/js', file), 'utf8'))
+        .join('\n');
+    const {startRuntimeFrame} = await import('data:text/javascript,' + encodeURIComponent(source));
+    const parent = {postMessage() {}};
+    let listener;
+    const frameWindow = {parent, addEventListener(_type, callback) { listener = callback; }};
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate']) {
+        frameWindow[name] = function WebRtcConstructor() {};
+    }
+
+    let descriptors;
+    startRuntimeFrame(frameWindow, nonce, async () => {
+        descriptors = Object.fromEntries(
+            ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate']
+                .map(name => [name, Object.getOwnPropertyDescriptor(frameWindow, name)])
+        );
+        return {handleMessage() {}};
+    });
+    await listener({
+        source: parent,
+        origin: 'https://kanboard.example',
+        data: {type: 'load-runtime', nonce, modules: {}},
+    });
+    for (const descriptor of Object.values(descriptors)) {
+        assert.deepEqual(descriptor, {
+            value: undefined,
+            writable: false,
+            enumerable: false,
+            configurable: false,
+        });
+    }
+});
