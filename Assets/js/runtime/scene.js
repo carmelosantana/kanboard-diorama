@@ -78,6 +78,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
     const loadedModels = new Set();
     const atlases = new Set();
     let assetId = 0;
+    let assetRevision = 0;
     let normals;
     let loader;
     let pmrem;
@@ -162,6 +163,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
     }
 
     function attachModel(build, {url, atlas, shadow}, group) {
+        build.pendingModels++;
         const key = JSON.stringify([url, atlas]);
         if (!models.has(key)) {
             models.set(key, loadModel(url, atlas).catch(error => {
@@ -178,8 +180,11 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
                 object.receiveShadow = true;
             });
             group.add(model);
+            assetRevision++;
         }).catch(error => {
             if (current === build) reportError(error);
+        }).finally(() => {
+            build.pendingModels--;
         });
     }
 
@@ -227,6 +232,7 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
                     else queued.push(load);
                 },
             });
+            build.pendingModels = 0;
             build.sourceUrl = url;
             compiled.program(build.api);
             paramDefs = structuredClone(build.paramDefs);
@@ -306,6 +312,8 @@ export function createSceneRuntime({THREE, Sky, Water, GLTFLoader, renderer, rep
 
     return {
         scene, camera, render, dispose,
+        get assetRevision() { return assetRevision; },
+        get hasPendingAssets() { return (current?.pendingModels ?? 0) > 0; },
         handleMessage(message) {
             if (message.type === 'run') return run(message);
             if (message.type === 'set-param' && lastRun && typeof message.name === 'string') {

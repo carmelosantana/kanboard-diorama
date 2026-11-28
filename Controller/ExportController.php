@@ -65,7 +65,9 @@ class ExportController extends BaseController
             $this->response->json(['error' => 'invalid_png'], 415);
             return;
         }
-        if ($image[0] > intdiv(self::MAX_PIXELS, $image[1])) {
+        $memoryLimit = ini_parse_quantity(ini_get('memory_limit'));
+        if ($image[0] > intdiv(self::MAX_PIXELS, $image[1])
+            || ($memoryLimit !== -1 && memory_get_usage() + $image[0] * $image[1] * 5 > $memoryLimit)) {
             $this->response->json(['error' => 'png_too_large'], 413);
             return;
         }

@@ -90,7 +90,24 @@ class ExportControllerTest extends Base
         $this->assertSame(403, $this->attach($png, csrf: null)[0]);
         $this->assertSame(403, $this->attach($png, csrf: 'invalid')[0]);
         foreach (['viewer', 'outsider'] as $user) {
-            $this->assertSame(403, $this->attach($png, user: $user, query: ['project_id' => $this->otherProject])[0]);
+            $this->assertSame(403, $this->attach($png, user: $user)[0]);
+        }
+    }
+
+    public function testRejectsPngWhenDecodedImageWouldExceedMemoryLimit(): void
+    {
+        $image = imagecreatetruecolor(2048, 2048);
+        ob_start();
+        imagepng($image);
+        $png = ob_get_clean();
+        unset($image);
+
+        $this->container['objectStorage']->expects($this->never())->method('put');
+        $limit = ini_set('memory_limit', (string) (memory_get_usage(true) + 8 * 1024 * 1024));
+        try {
+            $this->assertSame([413, ['error' => 'png_too_large']], $this->attach($png));
+        } finally {
+            ini_set('memory_limit', $limit);
         }
     }
 

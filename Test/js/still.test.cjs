@@ -6,7 +6,7 @@ const {test} = require('node:test');
 const stillModule = import('../../Assets/js/runtime/still.js');
 const threeModule = import('../../Assets/vendor/three@0.187.0/build/three.module.js');
 
-async function fixture() {
+async function fixture({compile, GLTFLoader} = {}) {
     const {createStillRuntime} = await stillModule;
     const THREE = await threeModule;
     const camera = new THREE.PerspectiveCamera();
@@ -18,13 +18,16 @@ async function fixture() {
     let target = null;
     const renderer = {
         autoClear: true,
+        shadowMap: {},
         getDrawingBufferSize: size => size.set(800, 600),
         getRenderTarget: () => target,
         setRenderTarget: value => { target = value; },
         render(scene, camera) { calls.push({target, scene, jitter: camera.view?.enabled, sun: sun.position.toArray()}); },
         domElement: {toBlob: (callback, mime) => callback(new Blob(['png'], {type: mime}))},
     };
-    const runtime = {
+    const reply = (type, payload) => messages.push({type, ...payload});
+    const {createSceneRuntime} = await import('../../Assets/js/runtime/scene.js');
+    const runtime = compile ? createSceneRuntime({THREE, renderer, compile, GLTFLoader, reply}) : {
         camera, scene,
         render: () => renderer.render(scene, camera),
         handleMessage: async () => {},
@@ -32,9 +35,9 @@ async function fixture() {
     };
     const still = createStillRuntime({
         THREE, renderer, runtime, getSun: () => sun, random: () => 0.75,
-        reply: (type, payload) => messages.push({type, ...payload}),
+        reply,
     });
-    return {THREE, still, scene, camera, sun, calls, messages};
+    return {THREE, still, scene: runtime.scene, camera: runtime.camera, sun, calls, messages};
 }
 
 test('still mode reports each supported sample total and restarts after a parameter or camera edit', async () => {
@@ -102,6 +105,60 @@ test('the frame loads the still module and dispatches render and export on its b
     assert.equal(messages.some(({type}) => type === 'frame-blob'), false);
     still.render();
     assert.deepEqual(messages.filter(({type}) => type === 'frame-blob').map(({id}) => id), [18]);
+});
+
+test('a model arriving mid-refinement resets samples and export waits for every model', async () => {
+    const decodes = [];
+    const {THREE, still, scene, messages} = await fixture({
+        compile: async () => ({
+            program({model}) {
+                model({url: 'tree.glb'});
+                model({url: 'rock.glb'});
+            },
+        }),
+        GLTFLoader: class {
+            parseAsync() {
+                return new Promise(resolve => decodes.push(resolve));
+            }
+        },
+    });
+    const progress = () => messages.filter(({type}) => type === 'progress').at(-1)?.sample;
+    const blobs = () => messages.filter(({type}) => type === 'frame-blob');
+    await still.handleMessage({type: 'run', code: 'models'});
+    const [tree, rock] = messages.filter(({type}) => type === 'need-asset');
+    await still.handleMessage({type: 'render', mode: 'still', samples: 8});
+    await still.handleMessage({type: 'export', id: 5});
+    for (let i = 0; i < 3; i++) still.render();
+    assert.equal(progress(), 3);
+
+    async function deliver({id}) {
+        await still.handleMessage({type: 'asset', id, bytes: new ArrayBuffer(12)});
+    }
+
+    await deliver(tree);
+    still.render();
+    assert.equal(progress(), 4);
+    decodes.shift()({scene: new THREE.Group()});
+    await new Promise(setImmediate);
+    assert.equal(scene.children[0].children[0].children.length, 1);
+    const beforeReset = messages.length;
+    still.render();
+    assert.equal(messages[beforeReset].sample, 0);
+    for (let i = 1; i < 8; i++) still.render();
+    assert.equal(progress(), 8);
+    assert.deepEqual(blobs(), []);
+
+    await deliver(rock);
+    still.render();
+    assert.deepEqual(blobs(), []);
+    decodes.shift()({scene: new THREE.Group()});
+    await new Promise(setImmediate);
+    for (let i = 0; i < 7; i++) still.render();
+    assert.equal(progress(), 7);
+    assert.deepEqual(blobs(), []);
+    still.render();
+    assert.equal(progress(), 8);
+    assert.deepEqual(blobs().map(({id}) => id), [5]);
 });
 
 test('Studio sends the selected still tier and attaches only a PNG returned on the preview channel', async t => {
@@ -188,6 +245,26 @@ test('Studio sends the selected still tier and attaches only a PNG returned on t
     assert.equal(options.body, blob);
     assert.equal(exportButton.focused, true);
     assert.equal(modes[0].disabled, false);
+
+    t.mock.timers.enable({apis: ['setTimeout']});
+    for (const finish of [
+        () => t.mock.timers.tick(30_000),
+        () => receive({type: 'error', message: 'Model asset is unavailable.'}),
+    ]) {
+        exportButton.dispatchEvent(new Event('click'));
+        const {id} = posted.at(-1).message;
+        assert.equal(exportButton.disabled, true);
+        finish();
+        await new Promise(setImmediate);
+        assert.equal(exportButton.disabled, false);
+        assert.equal(destinations.disabled, false);
+        assert.equal(modes[0].disabled, false);
+        assert.equal(samples.disabled, false);
+        assert.equal(exportButton.next.textContent, 'Could not export the PNG.');
+        receive({type: 'frame-blob', id, blob});
+        await new Promise(setImmediate);
+        assert.equal(fetch.mock.callCount(), 1);
+    }
 });
 
 test('export dispatch uses the matching frame blob for the selected destination', async () => {

@@ -1,5 +1,6 @@
 export const STILL_TOTALS = Object.freeze([8, 32, 128]);
 export const DEFAULT_STILL_TOTAL = 32;
+const EXPORT_TIMEOUT_MS = 30_000;
 
 const strings = {
     download: 'Download',
@@ -32,6 +33,7 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
     let sample = 0;
     let total = DEFAULT_STILL_TOTAL;
     let sceneUpdates = 0;
+    let assetRevision = runtime.assetRevision;
     let disposed = false;
 
     function progress() {
@@ -119,6 +121,10 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
         render(time) {
             if (disposed) return;
             if (still) {
+                if (assetRevision !== runtime.assetRevision) {
+                    assetRevision = runtime.assetRevision;
+                    reset();
+                }
                 prepare();
                 if (sceneUpdates === 0 && sample < total) refine();
                 if (sample === 0) return;
@@ -128,7 +134,7 @@ export function createStillRuntime({THREE, renderer, runtime, getSun, reply, ran
             } else {
                 runtime.render(time);
             }
-            if (sceneUpdates === 0) capture();
+            if (sceneUpdates === 0 && !runtime.hasPendingAssets) capture();
         },
         async handleMessage(message) {
             if (disposed) return;
@@ -187,7 +193,7 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
     const pending = new Map();
     let nextId = 0;
 
-    async function attach(destination, blob) {
+    async function attach(destination, blob, signal) {
         const url = new URL(attachUrl, globalThis.document?.baseURI);
         url.searchParams.delete('task_id');
         if (destination === 'task') url.searchParams.set('task_id', taskId);
@@ -196,6 +202,7 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
             credentials: 'same-origin',
             headers: {'X-CSRF-Token': csrf},
             body: blob,
+            signal,
         });
         if (!response.ok) throw new Error(strings.exportFailed);
         const {id} = await response.json();
@@ -207,11 +214,18 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
         async request(destination) {
             if (!destinations.includes(destination)) throw new Error(strings.exportFailed);
             const id = ++nextId;
+            const upload = new AbortController();
+            let timeout;
             try {
-                const blob = await new Promise(resolve => {
-                    pending.set(id, resolve);
+                const blob = await new Promise((resolve, reject) => {
+                    pending.set(id, {resolve, reject});
+                    timeout = setTimeout(() => {
+                        reject(new Error(strings.exportFailed));
+                        upload.abort();
+                    }, EXPORT_TIMEOUT_MS);
                     send({type: 'export', id});
                 });
+                pending.delete(id);
                 if (!(blob instanceof Blob) || blob.type !== 'image/png' || blob.size === 0) {
                     throw new Error(strings.exportFailed);
                 }
@@ -219,13 +233,17 @@ export function createPngExporter({send, attachUrl, taskId, csrf, download = dow
                     download(blob);
                     return;
                 }
-                return await attach(destination, blob);
+                return await attach(destination, blob, upload.signal);
             } finally {
+                clearTimeout(timeout);
                 pending.delete(id);
             }
         },
         receive(message) {
-            if (message.type === 'frame-blob') pending.get(message.id)?.(message.blob);
+            if (message.type === 'frame-blob') pending.get(message.id)?.resolve(message.blob);
+            if (message.type === 'error') {
+                for (const {reject} of pending.values()) reject(new Error(strings.exportFailed));
+            }
         },
     };
 }

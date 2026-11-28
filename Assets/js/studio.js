@@ -83,7 +83,7 @@ function mountRenderControls(send, scene, csrf) {
     refreshRenderControls();
 
     return message => {
-        if (message.type === 'frame-blob') exporter.receive(message);
+        exporter.receive(message);
         if (message.type !== 'progress' || mode !== 'still') return;
         const {sample, total} = message;
         if (total === Number(samples.value) && Number.isInteger(sample) && sample >= 0 && sample <= total) {
