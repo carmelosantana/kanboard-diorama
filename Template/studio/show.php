@@ -138,6 +138,12 @@
 
     startStudio();
 
+    const gpuHelp = document.getElementById('gpu-help');
+    document.getElementById('st-gpu-help-link').addEventListener('click', event => {
+        event.preventDefault();
+        gpuHelp.showModal();
+    });
+
     const shell = document.getElementById('shell');
     const phone = matchMedia('(max-width: 820px)');
     const tabs = Array.from(document.querySelectorAll('#left-tabs [role="tab"]'));

@@ -109,14 +109,6 @@ export function startStudio() {
     const overlay = document.getElementById('overlay');
     const log = document.getElementById('log');
     const gpuStatus = document.getElementById('st-gpu');
-    const gpuLabel = document.getElementById('st-gpu-label');
-    const gpuBackend = document.getElementById('st-gpu-backend');
-    const gpuHelpLink = document.getElementById('st-gpu-help-link');
-    const gpuHelp = document.getElementById('gpu-help');
-    gpuHelpLink.addEventListener('click', event => {
-        event.preventDefault();
-        gpuHelp.showModal();
-    });
     const scene = JSON.parse(shell.dataset.scene);
     const history = createHistory();
     let renderControls;
@@ -331,6 +323,10 @@ export function startStudio() {
         const message = acceptMessage(event, frame.contentWindow, nonce);
         if (!message) return;
         if (message.type === 'gpu-info') {
+            if (!gpuStatus) return;
+            const gpuLabel = document.getElementById('st-gpu-label');
+            const gpuBackend = document.getElementById('st-gpu-backend');
+            const gpuHelpLink = document.getElementById('st-gpu-help-link');
             const {state, name} = classifyGpu(message);
             const software = state === 'software';
             gpuStatus.dataset.state = state;
