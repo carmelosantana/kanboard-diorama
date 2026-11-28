@@ -25,7 +25,11 @@ class SceneChatControllerTest extends Base
 
     private function registry(): ProviderRegistry
     {
-        require_once dirname(SchemaHandler::getSchemaFilename('AiConnector'), 2).'/vendor/autoload.php';
+        $autoload = dirname(SchemaHandler::getSchemaFilename('AiConnector'), 2).'/vendor/autoload.php';
+        if (! is_file($autoload) || ! class_exists(\Kanboard\Plugin\AiConnector\Plugin::class)) {
+            $this->markTestSkipped('AiConnector checkout not present');
+        }
+        require_once $autoload;
         (new SchemaHandler($this->container))->loadSchema('AiConnector');
         $this->container['configModel']->save([
             ProviderRegistry::PROFILES_KEY => json_encode([

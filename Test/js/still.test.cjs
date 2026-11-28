@@ -90,13 +90,29 @@ test('the frame loads the still module and dispatches render and export on its b
     const {still, messages} = await fixture();
     const origin = 'https://kanboard.example';
     const nonce = 'still-test';
-    const parent = {postMessage() {}};
+    const replies = [];
+    const parent = {postMessage: (message, target) => replies.push({message, target})};
     let onMessage;
     const frame = {parent, addEventListener: (type, listener) => { onMessage = listener; }};
-    startRuntimeFrame(frame, nonce, async () => still);
+    startRuntimeFrame(frame, nonce, async (_modules, reply) => ({
+        handleMessage(message) {
+            if (message.type === 'run') {
+                if (message.code === 'broken') reply('error', {message: 'Scene failed.'});
+                else reply('ran', {paramDefs: []});
+            } else {
+                return still.handleMessage(message);
+            }
+        },
+    }));
     const send = (data, event = {}) => onMessage({source: parent, origin, data: {nonce, ...data}, ...event});
 
     await send({type: 'load-runtime'});
+    await send({type: 'run', runId: 1, code: 'box()'});
+    await send({type: 'run', runId: 2, code: 'broken'});
+    assert.deepEqual(replies.slice(1), [
+        {message: {type: 'ran', nonce, runId: 1, paramDefs: []}, target: origin},
+        {message: {type: 'error', nonce, runId: 2, message: 'Scene failed.'}, target: origin},
+    ]);
     await send({type: 'render', mode: 'still', samples: 8});
     await send({type: 'export', id: 17}, {origin: 'https://other.example'});
     await send({type: 'export', id: 18});
@@ -189,7 +205,7 @@ for (const failure of ['reply', 'timeout']) {
     });
 }
 
-async function studioFixture(t, fetchResponse = async () => new Response('{"id":7}')) {
+async function studioFixture(t, fetchResponse = async () => new Response('{"id":7}'), chatEnabled = false) {
     const {startStudio} = await import('../../Assets/js/studio.js');
     class Control extends EventTarget {
         dataset = {};
@@ -211,6 +227,16 @@ async function studioFixture(t, fetchResponse = async () => new Response('{"id":
     const exportButton = elements.export;
     const modes = ['live', 'still'].map(mode => Object.assign(new Control(), {dataset: {mode}, textContent: mode}));
     shell.dataset = {scene: '{"task_id":12}', csrf: 'token'};
+    const paramDefs = [{name: 'height', group: 'objects', kind: 'number', min: 0, max: 10, value: 1}];
+    if (chatEnabled) {
+        for (const id of ['composer', 'prompt', 'send', 'chat-log', 'chat-status', 'undo']) {
+            elements[id] = new Control();
+        }
+        elements.composer.dataset.chatUrl = '/chat';
+        elements.composer.querySelector = selector => elements[selector.slice(1)];
+        elements.prompt.value = '';
+        shell.dataset.scene = '{"task_id":12,"params":{"height":3}}';
+    }
     shell.querySelectorAll = () => [];
     shell.querySelector = () => new Control();
     frame.src = 'https://kanboard.example/frame#channel';
@@ -238,10 +264,71 @@ async function studioFixture(t, fetchResponse = async () => new Response('{"id":
     }));
     startStudio();
     receive({type: 'ready'});
-    receive({type: 'ran'});
+    receive({type: 'ran', runId: posted.at(-1).message.runId, paramDefs});
 
     return {elements, exportButton, modes, posted, receive, fetch};
 }
+
+const chatReply = {reply: 'Raised the box.', kind: 'edit', set: [{name: 'height', value: '7'}],
+    replace: [{find: 'box();', with: 'box({height: 7});'}], append: '', code: ''};
+
+async function startChatPreview(t) {
+    const studio = await studioFixture(t, async () => Response.json({reply: chatReply}), true);
+    const {elements, posted} = studio;
+    const initial = posted.at(-1).message;
+    elements.prompt.value = 'Raise the box';
+    elements.composer.dispatchEvent(new Event('submit', {cancelable: true}));
+    await new Promise(setImmediate);
+    const preview = posted.at(-1).message;
+    assert.equal(preview.code, 'box({height: 7});');
+    assert.deepEqual(preview.params, {height: 7});
+    return {...studio, initial, preview};
+}
+
+test('Studio only accepts the chat preview result for its own run and undo restores code and sliders', async t => {
+    const {elements, posted, receive, fetch, initial, preview} = await startChatPreview(t);
+    assert.notEqual(preview.runId, initial.runId);
+    receive({type: 'ran', runId: initial.runId});
+    receive({type: 'error', message: 'Unrelated error'});
+    await new Promise(setImmediate);
+    assert.equal(elements.code.value, initial.code);
+    assert.equal(elements.code.readOnly, true);
+    assert.equal(fetch.mock.callCount(), 1);
+
+    receive({type: 'ran', runId: preview.runId});
+    await new Promise(setImmediate);
+    assert.equal(elements.code.value, preview.code);
+    assert.equal(elements.undo.disabled, false);
+    elements.undo.dispatchEvent(new Event('click'));
+    assert.equal(elements.code.value, initial.code);
+    assert.deepEqual(posted.at(-1).message.params, initial.params);
+    assert.deepEqual(initial.params, {height: 3});
+});
+
+test('Studio reverts an unanswered chat preview at 30 seconds and ignores its late result', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']});
+    const {elements, posted, receive, fetch, initial, preview} = await startChatPreview(t);
+    t.mock.timers.tick(29_999);
+    assert.equal(elements.code.readOnly, true);
+    assert.equal(posted.at(-1).message, preview);
+    t.mock.timers.tick(1);
+    await new Promise(setImmediate);
+    const restored = posted.at(-1).message;
+    assert.notEqual(restored.runId, preview.runId);
+    assert.equal(restored.code, initial.code);
+    assert.deepEqual(restored.params, initial.params);
+    assert.equal(elements.code.readOnly, false);
+    assert.equal(elements['chat-status'].textContent, '');
+    assert.equal(elements.run.disabled, false);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.match(elements['chat-log'].children.at(-1).children[0].textContent, /timed out/i);
+
+    receive({type: 'error', runId: preview.runId, message: 'Late preview error'});
+    await new Promise(setImmediate);
+    assert.equal(elements.code.value, initial.code);
+    assert.notEqual(elements.log.textContent, 'Late preview error');
+    assert.equal(elements.undo.disabled, true);
+});
 
 for (const [scope, url] of [
     ['same-origin', '/models/tree.glb'],
@@ -337,7 +424,10 @@ for (const failure of ['frame timeout', 'scene error']) {
         const {id} = posted.at(-1).message;
         assert.equal(exportButton.disabled, true);
         if (failure === 'frame timeout') t.mock.timers.tick(30_000);
-        else receive({type: 'error', message: 'Scene failed.'});
+        else {
+            elements.run.dispatchEvent(new Event('click'));
+            receive({type: 'error', runId: posted.at(-1).message.runId, message: 'Scene failed.'});
+        }
         await new Promise(setImmediate);
         assert.equal(exportButton.disabled, false);
         assert.equal(destinations.disabled, false);

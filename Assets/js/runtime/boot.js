@@ -70,7 +70,12 @@ export function startRuntimeFrame(frameWindow, nonce, loadRuntime = loadSceneRun
 
     let parentOrigin;
     let runtime;
-    const reply = (type, payload) => parent.postMessage({...payload, type, nonce}, parentOrigin);
+    let sceneRunId;
+    const reply = (type, payload) => {
+        const result = type === 'ran' || (type === 'error' && !payload?.asset);
+        const correlation = result && sceneRunId !== undefined ? {runId: sceneRunId} : {};
+        parent.postMessage({...payload, ...correlation, type, nonce}, parentOrigin);
+    };
     frameWindow.addEventListener('message', async event => {
         const message = acceptMessage(event, parent, nonce);
         if (!message) return;
@@ -88,6 +93,8 @@ export function startRuntimeFrame(frameWindow, nonce, loadRuntime = loadSceneRun
         }
 
         if (event.origin === parentOrigin && ['run', 'set-param', 'asset', 'render', 'export'].includes(message.type)) {
+            // The scene runtime suppresses results from superseded runs. Asset errors are asynchronous.
+            if (message.type === 'run' || message.type === 'set-param') sceneRunId = message.runId;
             return runtime?.handleMessage(message);
         }
     });

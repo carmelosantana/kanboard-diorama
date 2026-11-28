@@ -15,6 +15,7 @@ const strings = {
     reload: 'Reload',
     keepMine: 'Keep mine',
     previewError: 'Preview error',
+    chatPreviewTimeout: 'Chat preview timed out.',
     errorLine: 'Line %s: ',
     rocks: '+ Rocks',
     palms: '+ Palms',
@@ -120,11 +121,13 @@ export function startStudio() {
     let running = false;
     let queuedRun = false;
     let runTimer;
+    let nextRunId = 0;
+    let activeRunId;
     let submittedCode;
     let errorLine;
     let leaveEditor = false;
     let chatBusy = false;
-    let finishChatPreview;
+    let chatPreview;
 
     const saveStatus = document.createElement('output');
     saveStatus.setAttribute('role', 'status');
@@ -249,12 +252,19 @@ export function startStudio() {
             if (busy) clearTimeout(runTimer);
             refreshControls();
         },
-        preview: edit => new Promise(resolve => {
-            finishChatPreview = resolve;
+        preview: edit => new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                chatPreview = undefined;
+                activeRunId = undefined;
+                running = false;
+                reject(new Error(strings.chatPreviewTimeout));
+            }, 30_000);
+            chatPreview = {resolve, timer};
             run(edit.code, edit.params);
         }),
         commit: edit => setCode(edit.code, {...params, ...edit.params}),
-        restore: () => run(),
+        // A restore must leave controls usable even if the frame has stopped answering.
+        restore: () => run(code.value, params, {blocking: false}),
     });
 
     function refreshControls() {
@@ -306,7 +316,7 @@ export function startStudio() {
         if (live.checked) runTimer = setTimeout(run, 300);
     }
 
-    function run(source = code.value, values = params) {
+    function run(source = code.value, values = params, {blocking = true} = {}) {
         clearTimeout(runTimer);
         if (!ready) return;
         if (running) {
@@ -314,10 +324,11 @@ export function startStudio() {
             return;
         }
         queuedRun = false;
-        running = true;
+        running = blocking;
+        activeRunId = ++nextRunId;
         submittedCode = source;
         refreshControls();
-        send({type: 'run', code: submittedCode, params: values});
+        send({type: 'run', runId: activeRunId, code: submittedCode, params: values});
     }
 
     live.disabled = false;
@@ -393,8 +404,10 @@ export function startStudio() {
             if (Number.isSafeInteger(id)) send({type: 'asset', id, error: 'unsupported'});
             return;
         }
+        const runResult = message.type === 'ran' || (message.type === 'error' && message.asset !== true);
+        if (runResult && (activeRunId === undefined || message.runId !== activeRunId)) return;
         renderControls?.(message);
-        if (message.type !== 'ran' && message.type !== 'error') return;
+        if (!runResult && message.type !== 'error') return;
 
         if (message.type === 'ran') {
             renderControls ??= mountRenderControls(send, scene, shell.dataset.csrf);
@@ -410,13 +423,16 @@ export function startStudio() {
             if (message.asset !== true) overlay.textContent = strings.previewError;
         }
         renderGutter();
-        if (message.type === 'error' && message.asset === true) return;
+        if (!runResult) return;
+        activeRunId = undefined;
         running = false;
-        const completePreview = finishChatPreview;
-        finishChatPreview = undefined;
-        completePreview?.(message.type === 'error'
-            ? (message.line > 0 ? strings.errorLine.replace('%s', message.line) + message.message : log.textContent || strings.previewError)
-            : null);
+        if (chatPreview) {
+            clearTimeout(chatPreview.timer);
+            chatPreview.resolve(message.type === 'error'
+                ? (message.line > 0 ? strings.errorLine.replace('%s', message.line) + message.message : log.textContent || strings.previewError)
+                : null);
+            chatPreview = undefined;
+        }
         refreshControls();
         if (queuedRun) run();
     });
