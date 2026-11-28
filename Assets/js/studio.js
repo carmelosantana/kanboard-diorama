@@ -14,6 +14,16 @@ const strings = {
     saveConflict: 'Changed elsewhere: reload or keep mine',
     reload: 'Reload',
     keepMine: 'Keep mine',
+    historyLoading: 'Loading history…',
+    historyEmpty: 'No revisions yet.',
+    historyFailed: 'Could not load history.',
+    restore: 'Restore',
+    restoreConfirm: 'Replace the current code and parameters with this revision?',
+    restoreSaving: 'Saving current changes…',
+    restorePending: 'Resolve any unsaved changes before restoring.',
+    restoreFailed: 'Could not restore the revision.',
+    unknownAuthor: 'Unknown author',
+    revisionSources: {edit: 'Edit', chat: 'Chat', dice: 'Dice', populate: 'Populate', restore: 'Restore'},
     previewError: 'Preview error',
     chatPreviewUnavailable: 'Chat preview could not start.',
     chatPreviewTimeout: 'Chat preview timed out.',
@@ -34,6 +44,77 @@ function button(label) {
     control.dataset.slot = 'button';
     control.textContent = label;
     return control;
+}
+
+function mountRevisionDrawer(trigger, csrf, saveBeforeRestore) {
+    if (!trigger) return;
+    const dialog = document.getElementById('scene-history');
+    const status = document.getElementById('history-status');
+    const list = document.getElementById('history-revisions');
+    const close = dialog.querySelector('button');
+    let loading;
+    let restoring = false;
+
+    async function restore(id) {
+        if (restoring || !window.confirm(strings.restoreConfirm)) return;
+        restoring = close.disabled = true;
+        status.textContent = strings.restoreSaving;
+        try {
+            if (!await saveBeforeRestore()) {
+                status.textContent = strings.restorePending;
+                return;
+            }
+            const url = new URL(dialog.dataset.restoreUrl, document.baseURI);
+            url.searchParams.set('revision_id', id);
+            const response = await fetch(url, {method: 'POST', headers: {'X-CSRF-Token': csrf}});
+            if (!response.ok) throw new Error();
+            window.location.reload();
+        } catch {
+            status.textContent = strings.restoreFailed;
+        } finally {
+            restoring = close.disabled = false;
+        }
+    }
+
+    function row(revision) {
+        const item = document.createElement('li');
+        const label = document.createElement('span');
+        const time = document.createElement('time');
+        const date = new Date(revision.created_at * 1000);
+        time.dateTime = date.toISOString();
+        time.textContent = date.toLocaleString();
+        const source = strings.revisionSources[revision.source];
+        label.textContent = `${source} · ${revision.author || strings.unknownAuthor}`;
+        label.append(time);
+        item.append(label);
+        if (dialog.dataset.restoreUrl) {
+            const control = button(strings.restore);
+            control.addEventListener('click', () => restore(revision.id));
+            item.append(control);
+        }
+        return item;
+    }
+
+    dialog.addEventListener('cancel', event => {
+        if (restoring) event.preventDefault();
+    });
+    trigger.addEventListener('click', async () => {
+        loading?.abort();
+        const {signal} = loading = new AbortController();
+        list.replaceChildren();
+        status.textContent = strings.historyLoading;
+        dialog.showModal();
+        try {
+            const response = await fetch(dialog.dataset.revisionsUrl, {signal});
+            if (!response.ok) throw new Error();
+            const {revisions} = await response.json();
+            if (signal.aborted) return;
+            list.replaceChildren(...revisions.map(row));
+            status.textContent = revisions.length ? '' : strings.historyEmpty;
+        } catch {
+            if (!signal.aborted) status.textContent = strings.historyFailed;
+        }
+    });
 }
 
 function mountRenderControls(send, scene, csrf) {
@@ -107,6 +188,7 @@ export function startStudio() {
     const send = message => frame.contentWindow.postMessage({...message, nonce}, '*');
     const code = document.getElementById('code');
     const runButton = document.getElementById('run');
+    const showHistory = document.getElementById('show-history');
     const live = document.getElementById('autorun');
     const gutter = document.getElementById('gutter');
     const overlay = document.getElementById('overlay');
@@ -142,6 +224,9 @@ export function startStudio() {
     showSaveStatus();
     runButton.after(saveStatus, reload, keepMine);
     let discardingChanges = false;
+    let savingAction = false;
+    const actionQueue = [];
+    let deferredEdits;
     reload.addEventListener('click', () => {
         discardingChanges = true;
         window.location.reload();
@@ -149,6 +234,7 @@ export function startStudio() {
     const autosave = shell.dataset.saveUrl ? createAutosave({
         updatedAt: Number(scene.updated_at),
         post: (payload, {keepalive}) => {
+            savingAction = Boolean(payload.source);
             const body = JSON.stringify(payload);
             return fetch(shell.dataset.saveUrl, {
                 method: 'POST',
@@ -161,8 +247,42 @@ export function startStudio() {
         },
         onConflict: version => showSaveStatus(strings.saveConflict, true, version),
         onError: () => showSaveStatus(strings.saveFailed),
-        onSaved: showSaveStatus,
+        onSaved() {
+            showSaveStatus();
+            if (!savingAction) return;
+            actionQueue.shift();
+            if (actionQueue.length) saveNextAction();
+            else if (deferredEdits) {
+                autosave.edit(deferredEdits);
+                deferredEdits = undefined;
+            }
+        },
     }) : null;
+
+    function saveNextAction() {
+        autosave.edit(actionQueue[0]);
+        void autosave.flushNow();
+    }
+
+    function saveChanges(changes, {source, immediate = false} = {}) {
+        if (!autosave) return;
+        // Preserve each action's snapshot when actions arrive faster than saves complete.
+        if (source) {
+            deferredEdits = undefined;
+            actionQueue.push({code: code.value, params, locks, source});
+            if (actionQueue.length === 1) saveNextAction();
+        } else if (actionQueue.length) {
+            deferredEdits = {...deferredEdits, ...changes};
+        } else {
+            autosave.edit(changes);
+            if (immediate) void autosave.flushNow();
+        }
+    }
+
+    mountRevisionDrawer(showHistory, shell.dataset.csrf, async () => {
+        await autosave.flushNow();
+        return !autosave.hasUnsavedChanges;
+    });
     if (autosave) {
         const flushOnExit = () => { void autosave.flushNow({keepalive: true}); };
         document.addEventListener('visibilitychange', () => {
@@ -191,18 +311,20 @@ export function startStudio() {
         editorState = state;
         const applied = state.chatParams;
         const restored = state.undoParams;
+        const source = state.source;
         delete state.chatParams;
         delete state.undoParams;
+        delete state.source;
         if (applied || restored) params = applied ?? restored;
         code.value = state.code;
-        codeChanged(applied || restored ? {params} : {});
+        codeChanged(applied || restored ? {params} : {}, source);
         if (!applied) run();
     });
 
-    function setCode(value, chatParams) {
+    function setCode(value, chatParams, source) {
         if (chatParams === undefined && value === code.value) return;
         if (chatParams !== undefined) readCode().undoParams = params;
-        codeHistory.setCode({code: value, chatParams});
+        codeHistory.setCode({code: value, chatParams, source});
     }
 
     const undo = button(strings.undoCode);
@@ -228,8 +350,7 @@ export function startStudio() {
         lock.addEventListener('click', () => {
             locks = locks.includes(group) ? locks.filter(name => name !== group) : [...locks, group];
             refreshControls();
-            autosave?.edit({locks});
-            void autosave?.flushNow();
+            saveChanges({locks}, {immediate: true});
         });
     }
 
@@ -237,7 +358,7 @@ export function startStudio() {
     const populateButtons = POPULATE_KINDS.map(kind => {
         const control = button(strings[kind]);
         control.addEventListener('click', () => {
-            setCode(populate(code.value, kind));
+            setCode(populate(code.value, kind), undefined, 'populate');
         });
         palette.append(control);
         return control;
@@ -266,12 +387,13 @@ export function startStudio() {
             }, 30_000);
             chatPreview = {resolve, timer};
         }),
-        commit: edit => setCode(edit.code, {...params, ...edit.params}),
+        commit: edit => setCode(edit.code, {...params, ...edit.params}, 'chat'),
         // A restore must leave controls usable even if the frame has stopped answering.
         restore: () => run(code.value, params, {blocking: false}),
     });
 
     function refreshControls() {
+        if (showHistory) showHistory.disabled = chatBusy;
         runButton.disabled = !ready || running || chatBusy;
         undo.disabled = chatBusy || !codeHistory.canUndo;
         if (chatUndo) chatUndo.disabled = undo.disabled;
@@ -307,11 +429,11 @@ export function startStudio() {
         gutter.scrollTop = code.scrollTop;
     }
 
-    function codeChanged(changes = {}) {
+    function codeChanged(changes = {}, source) {
         errorLine = null;
         renderGutter();
         refreshControls();
-        autosave?.edit({code: code.value, ...changes});
+        saveChanges({code: code.value, ...changes}, {source});
     }
 
     function scheduleRun() {
@@ -366,11 +488,13 @@ export function startStudio() {
         control.addEventListener('click', () => {
             history.push(params);
             params = roll(defs, params, {group: control.dataset.roll, locks});
+            saveChanges({}, {source: 'dice'});
             run();
         });
     }
     back.addEventListener('click', () => {
         params = history.back();
+        saveChanges({params}, {immediate: true});
         run();
     });
 

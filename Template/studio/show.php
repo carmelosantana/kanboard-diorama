@@ -19,6 +19,10 @@
             <a data-slot="button" href="<?= $this->url->href('SceneController', 'gallery', ['plugin' => 'Diorama', 'project_id' => $scene['project_id']]) ?>"><?= t('Scenes') ?></a>
         <?php endif ?>
         <h1><?= htmlspecialchars($scene['title'] ?? t('Diorama Studio'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></h1>
+        <?php if ($scene !== null): ?>
+            <button data-slot="button" id="show-history" type="button" aria-haspopup="dialog"
+                    aria-controls="scene-history" disabled><?= t('History') ?></button>
+        <?php endif ?>
         <label class="check"><input type="checkbox" id="autorun" checked disabled> <?= t('Live reload') ?></label>
         <button data-slot="button" id="run" type="button" disabled><?= t('Run') ?></button>
     </header>
@@ -125,6 +129,9 @@
         </span>
     </footer>
 </div>
+<?php if ($scene !== null): ?>
+    <?= $this->render('diorama:studio/history', ['sceneId' => $scene['id'], 'canRestore' => $saveUrl !== null]) ?>
+<?php endif ?>
 <dialog id="gpu-help" aria-labelledby="gpu-help-title">
     <h2 id="gpu-help-title"><?= t('Enable browser hardware acceleration') ?></h2>
     <ul>

@@ -1,6 +1,9 @@
 <?php
 
 use KanboardTests\units\Base;
+use Kanboard\Core\Http\Request;
+use Kanboard\Core\Http\Response;
+use Kanboard\Plugin\Diorama\Controller\StudioController;
 use Kanboard\Plugin\Diorama\Model\RevisionModel;
 
 require_once __DIR__.'/AccessTest.php';
@@ -133,6 +136,36 @@ class SceneControllerTest extends Base
         $rows = $this->container['db']->table(RevisionModel::TABLE)->eq('scene_id', $this->scene)
             ->columns('code', 'source')->orderBy('id', 'ASC')->findAll();
         $this->assertEquals($snapshots, $rows);
+    }
+
+    public function testStudioExposesHistoryForSavedScenesAndRestoreForEditors(): void
+    {
+        foreach (['member' => true, 'viewer' => false, 'standalone' => false] as $role => $canRestore) {
+            $saved = $role !== 'standalone';
+            $_SESSION['user'] = $this->container['userModel']->getById($this->users[$saved ? $role : 'member']);
+            unset($this->container['request'], $this->container['response']);
+            $this->container['request'] = new Request($this->container, ['REQUEST_METHOD' => 'GET'],
+                $saved ? ['scene_id' => $this->scene] : []);
+            $this->container['response'] = $this->getMockBuilder(Response::class)
+                ->setConstructorArgs([$this->container])->onlyMethods(['send'])->getMock();
+            (new StudioController($this->container))->show();
+            $html = (new ReflectionProperty(Response::class, 'httpBody'))->getValue($this->container['response']);
+            $page = \Dom\HTMLDocument::createFromString($html);
+            $trigger = $page->querySelector('[data-slot="app-bar"] button[aria-controls="scene-history"]');
+            $drawer = $page->querySelector('dialog#scene-history');
+            if (! $saved) {
+                $this->assertNull($trigger);
+                $this->assertNull($drawer);
+                continue;
+            }
+            $this->assertNotNull($trigger, $role);
+            $this->assertNotNull($drawer, $role);
+            $params = ['plugin' => 'Diorama', 'scene_id' => $this->scene];
+            $url = $this->container['helper']->url;
+            $this->assertSame($url->to('SceneController', 'revisions', $params), $drawer->getAttribute('data-revisions-url'));
+            $this->assertSame($canRestore ? $url->to('SceneController', 'restore', $params) : null,
+                $drawer->getAttribute('data-restore-url'));
+        }
     }
 
     public function testSaveStoresJsonPayloadAndPreservesSceneIdentity(): void
