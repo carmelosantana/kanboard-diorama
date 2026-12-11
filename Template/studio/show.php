@@ -1,11 +1,15 @@
 <!doctype html>
-<html lang="<?= $this->text->e($language) ?>">
+<html lang="<?= $this->text->e($language) ?>" class="<?= $this->text->e($themeClasses ?? 'theme-dark preset-newburgh') ?>">
 <head>
     <meta charset="utf-8">
+    <meta name="color-scheme" content="<?= $this->text->e($colorScheme ?? 'dark') ?>">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= t('Diorama Studio') ?></title>
     <link rel="stylesheet" href="<?= $this->text->e($harborCss) ?>">
     <link rel="stylesheet" href="<?= $this->text->e($assets.'css/studio.css') ?>">
+    <?php if (! empty($themeAutoJs)): ?>
+        <script src="<?= $this->text->e($themeAutoJs) ?>"></script>
+    <?php endif ?>
 </head>
 <body>
 <div id="shell" data-slot="pane-shell"

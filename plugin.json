@@ -1,7 +1,7 @@
 {
     "name": "Diorama",
     "description": "A Bryce-style 3D scene toy for Kanboard: scene scripts in a sandbox, dice, populate and a tilt-shift look, exported to tasks.",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "Carmelo Santana",
     "homepage": "https://github.com/carmelosantana/kanboard-diorama",
     "license": "MIT",

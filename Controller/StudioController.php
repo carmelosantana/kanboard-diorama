@@ -26,6 +26,9 @@ class StudioController extends BaseController
             || $this->helper->projectRole->getProjectUserRole((int) $scene['project_id']) !== Role::PROJECT_VIEWER)) {
             $saveUrl = $this->helper->url->to('SceneController', 'save', ['plugin' => 'Diorama', 'scene_id' => $scene['id']]);
         }
+        // The Studio is a page of its own, outside Harbor's layout, so it carries the person's theme itself.
+        $theme = $this->userSession->getTheme();
+        $preset = preg_replace('/[^a-z0-9-]/', '', (string) $this->configModel->get('harbor_preset', 'newburgh')) ?: 'newburgh';
         $nonce = bin2hex(random_bytes(16));
         $rules = $this->container['cspRules'];
         $rules['script-src'] = ($rules['script-src'] ?? $rules['default-src'] ?? "'self'")." 'nonce-$nonce'";
@@ -38,6 +41,9 @@ class StudioController extends BaseController
                 'assets' => $this->helper->url->dir().'plugins/Diorama/Assets/',
                 'harborCss' => $this->helper->url->dir().'plugins/Harbor/Assets/css/tokens.css',
                 'language' => $this->userSession->getLanguage() ?: 'en',
+                'themeClasses' => ($theme === 'light' ? 'theme-light' : 'theme-dark').' preset-'.$preset,
+                'colorScheme' => $theme === 'auto' ? 'light dark' : ($theme === 'light' ? 'light' : 'dark'),
+                'themeAutoJs' => $theme === 'auto' ? $this->helper->url->dir().'plugins/Harbor/Assets/js/theme-auto.js' : null,
                 'scene' => $scene,
                 'saveUrl' => $saveUrl,
                 'csrf' => $this->token->getReusableCSRFToken(),
