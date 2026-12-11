@@ -9,6 +9,10 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: var(--space-2);
+    /* Core styles every <header> as the page header bar (padding, fill, underline). */
+    padding: 0;
+    border: 0;
+    background: none;
 }
 
 .diorama-heading > :is(h2, h3, form),
@@ -18,7 +22,7 @@
 
 .diorama-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
     gap: var(--space-3);
     margin: 0;
     padding: 0;
@@ -44,7 +48,7 @@
     overflow: hidden;
     aspect-ratio: 16 / 9;
     border-radius: var(--radius-md);
-    background: var(--muted);
+    background: var(--secondary);
     color: var(--muted-foreground);
 }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 — 2026-12-11
+
+- The Studio follows the user's theme, preset and auto mode instead of always being dark.
+- A single scene no longer fills the page width.
+
 ## 1.0.0 — 2026-11-28
 
 ### Added

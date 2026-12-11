@@ -37,6 +37,20 @@ class StudioPageTest extends Base
         $this->assertCount(2, $shell->querySelectorAll('[role="separator"][tabindex="0"]'));
     }
 
+    public function testStudioPageCarriesThePersonsTheme(): void
+    {
+        foreach (['light' => 'theme-light', 'dark' => 'theme-dark', 'auto' => 'theme-dark'] as $theme => $class) {
+            $this->assertTrue($this->container['userModel']->update(['id' => $this->users['viewer'], 'theme' => $theme]));
+            $page = \Dom\HTMLDocument::createFromString($this->showStudio());
+            $this->assertSame($class.' preset-newburgh', $page->documentElement->getAttribute('class'), $theme);
+            $this->assertSame($theme === 'auto', $page->querySelector('script[src$="Harbor/Assets/js/theme-auto.js"]') !== null, $theme);
+            $this->assertSame(
+                $theme === 'auto' ? 'light dark' : $theme,
+                $page->querySelector('meta[name="color-scheme"]')->getAttribute('content')
+            );
+        }
+    }
+
     public function testSceneJsonRoundTripsThroughAnEscapedAttributeWithAReusableCsrfToken(): void
     {
         $code = 'const caption = \'<tag title="quote"> &quot; café\';';
