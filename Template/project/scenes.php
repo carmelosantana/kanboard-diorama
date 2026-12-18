@@ -23,7 +23,7 @@
         <ul class="diorama-grid">
             <?php foreach ($scenes as $scene): ?>
                 <li class="panel diorama-card">
-                    <a href="<?= $this->url->href('SceneController', 'show', ['plugin' => 'Diorama', 'scene_id' => $scene['id']]) ?>">
+                    <a href="<?= $this->url->href('StudioController', 'show', ['plugin' => 'Diorama', 'scene_id' => $scene['id']]) ?>">
                         <span class="diorama-thumbnail">
                             <?php if (str_starts_with($scene['thumbnail'] ?? '', 'data:image/webp;base64,')): ?>
                                 <img src="<?= $this->text->e($scene['thumbnail']) ?>" alt="" loading="lazy">

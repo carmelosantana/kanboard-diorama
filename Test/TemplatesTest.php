@@ -38,6 +38,7 @@ class TemplatesTest extends Base
 
         $html = $this->renderGallery();
         $this->assertStringContainsString('Cloud study', $html);
+        $this->assertStudioLink($html, $id);
         $this->assertStringContainsString('src="'.$thumbnail.'"', $html);
         $this->assertStringContainsString('datetime="'.gmdate(DATE_ATOM, $updatedAt).'"', $html);
         $this->assertStringContainsString('New scene</button>', $html);
@@ -61,7 +62,7 @@ class TemplatesTest extends Base
 
         $html = $this->renderTaskBox($task);
         $this->assertStringContainsString('Linked scene', $html);
-        $this->assertStringContainsString('href="diorama/scene/'.$id.'"', $html);
+        $this->assertStudioLink($html, $id);
         $this->assertStringContainsString('New scene for this task', $html);
         $this->assertStringNotContainsString('Different task scene', $html);
         $this->assertStringNotContainsString('Removed task scene', $html);
@@ -147,5 +148,14 @@ class TemplatesTest extends Base
                 array_map('trim', explode(',', $matches[1]))
             );
         }
+    }
+
+    /** A scene card opens the Studio page, never the scene's JSON endpoint (diorama/scene/:id). */
+    private function assertStudioLink(string $html, int $id): void
+    {
+        $studio = $this->container['helper']->url->href('StudioController', 'show', ['plugin' => 'Diorama', 'scene_id' => $id]);
+        $this->assertStringContainsString('href="'.$studio.'"', $html);
+        $this->assertStringNotContainsString('href="diorama/scene/'.$id.'"', $html);
+        $this->assertStringContainsString('controller=StudioController', $studio);
     }
 }
