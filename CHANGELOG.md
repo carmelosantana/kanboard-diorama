@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 — 2026-12-18
+
+- A scene card in the gallery and the task box opens the Studio. It used to open the scene's raw JSON.
+
 ## 1.1.0 — 2026-12-11
 
 - The Studio follows the user's theme, preset and auto mode instead of always being dark.

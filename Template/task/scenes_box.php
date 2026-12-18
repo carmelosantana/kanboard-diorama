@@ -16,7 +16,7 @@
             <ul class="diorama-task-list">
                 <?php foreach ($scenes as $scene): ?>
                     <li>
-                        <a href="<?= $this->url->href('SceneController', 'show', ['plugin' => 'Diorama', 'scene_id' => $scene['id']]) ?>">
+                        <a href="<?= $this->url->href('StudioController', 'show', ['plugin' => 'Diorama', 'scene_id' => $scene['id']]) ?>">
                             <?= $this->text->e($scene['title']) ?>
                         </a>
                     </li>
